@@ -3,6 +3,11 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { api, HttpError, qs } from "./client";
 import type {
   ActBody,
+  HostKey,
+  HostKeyScan,
+  SshKey,
+  SshKeyCreated,
+  SshKeyNew,
   ActResult,
   AuditEntry,
   AuthConfig,
@@ -48,6 +53,8 @@ export const keys = {
   users: ["users"] as const,
   audit: (q: string) => ["audit", q] as const,
   system: ["system"] as const,
+  sshKeys: ["ssh-keys"] as const,
+  hostKeys: ["ssh-hostkeys"] as const,
 };
 
 /** Which caches an SSE `changed` event makes stale. */
@@ -167,6 +174,38 @@ export const useNewApiToken = () => {
     onSuccess: () => void qc.invalidateQueries({ queryKey: keys.settings }),
   });
 };
+// ---------------------------------------------------------------- SSH keys and host keys
+export const useSshKeys = () => useQuery({ queryKey: keys.sshKeys, queryFn: () => api.get<SshKey[]>("/ssh/keys") });
+export const useHostKeys = () => useQuery({ queryKey: keys.hostKeys, queryFn: () => api.get<HostKey[]>("/ssh/hostkeys") });
+export function useAddSshKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: SshKeyNew) => api.post<SshKeyCreated>("/ssh/keys", b),
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.sshKeys }),
+  });
+}
+export function useDeleteSshKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api.del<Ok>(`/ssh/keys/${encodeURIComponent(name)}`),
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.sshKeys }),
+  });
+}
+export const useScanHostKey = () => useMutation({ mutationFn: (b: { addr: string; port: number }) => api.post<HostKeyScan>("/ssh/hostkeys/scan", b) });
+export function useTrustHostKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: { addr: string; port: number; keys: string[] }) => api.post<{ host: string; keys: number }>("/ssh/hostkeys/trust", b),
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.hostKeys }),
+  });
+}
+export function useDeleteHostKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: { addr: string; port: number }) => api.del<{ host: string }>("/ssh/hostkeys", b),
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.hostKeys }),
+  });
+}
 export const useTestTarget = () => useMutation({ mutationFn: (b: TestTargetBody) => api.post<TestTargetResult>("/settings/test-target", b) });
 
 // ---------------------------------------------------------------- users

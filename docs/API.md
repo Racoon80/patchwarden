@@ -104,7 +104,30 @@ Result words: done ✅ gemaach · rolledback ↩️ zréckgerullt · broken 🆘
  "web":{"public_url":"https://patchwarden.example.org","session_hours":12}}`
 `PUT /api/settings` same shape (partial is fine). Secrets are write-only: `"oidc":{"client_secret":"…"}` sets it, never returned.
 `POST /api/settings/api-token` → `{"token":"…"}` shown once (new Hermes token).
-`POST /api/settings/test-target` `{"kind","addr"}` → `{"ok":bool,"text"}` (SSH reachability).
+`POST /api/settings/test-target` `{"kind","addr", "user"?, "port"?, "jump"?, "key"?}` → `{"ok":bool,"text"}` (SSH
+reachability with the host's SSH settings; values sent here win over the saved ones). When the host key is not
+trusted yet: `{"ok":false,"text","hostkey_unknown":true,"addr","port"}`.
+
+Per host (`targets.pve_nodes[]`, `ssh_hosts[]`, `unraid[]`, `libvirt`) optional SSH settings: `user` (default
+`root`), `port` (default 22), `jump` (name of another configured host, or `user@addr[:port]`), `key` (key name,
+default `default`). Saving checks that the key exists, the port is 1–65535 and jump hosts are known and do not loop.
+A jump that names a configured host goes through `ProxyCommand` with that host's own user, port and key.
+
+## SSH keys and host keys (admin)
+Keys: `/data/ssh/keys/<name>` (600, folder 700) + `<name>.pub`, metadata in `/data/ssh/keys.json`. The mounted
+`/secrets/id_ed25519` is the read-only key `default`. Private key material is never returned.
+Host keys: `/data/ssh/known_hosts` (managed) and `/secrets/known_hosts` (read-only) are both used,
+`StrictHostKeyChecking=yes` (nothing is accepted blindly). Names: `[a-z0-9_-]{1,40}`. Every change is in the audit.
+Changes are refused (409) in `PW_READONLY` test mode.
+- `GET /api/ssh/keys` → `[{name,type,fingerprint,comment,created,source:"secrets"|"generated"|"uploaded",readonly,public_key,used_by:[host]}]`
+- `POST /api/ssh/keys` `{name, generate:true, comment?}` (ed25519) or `{name, private_key}` (upload, max 16 KB,
+  no passphrase) → `{name,type,fingerprint,public_key}`
+- `DELETE /api/ssh/keys/{name}` (not `default`, not while a host uses it)
+- `GET /api/ssh/hostkeys` → `[{host,type,key,fingerprint,managed}]`
+- `POST /api/ssh/hostkeys/scan` `{addr,port}` → `{addr,port,host,keys:[{key,type,fingerprint,known}]}` (ssh-keyscan,
+  saves nothing)
+- `POST /api/ssh/hostkeys/trust` `{addr,port,keys:["type base64",…]}` → replaces the managed entries of that host
+- `DELETE /api/ssh/hostkeys` `{addr,port}` (managed entries only)
 
 ## Users (admin)
 `GET /api/users` → `[{"id","username","display","role","auth":"local"|"oidc","totp":bool,"disabled":bool,"last_login","created"}]`

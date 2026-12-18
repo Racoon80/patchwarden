@@ -375,7 +375,82 @@ export function mockApi(): Plugin {
     await sleep(1200);
     const addr = String(req.body?.addr ?? "");
     if (!addr) fail(400, "Adress feelt.");
-    return addr.includes("178.") ? { ok: false, text: `${addr}: SSH Timeout no 10 s` } : { ok: true, text: `${addr}: SSH ok, Debian 13` };
+    const port = Number(req.body?.port ?? 22) || 22;
+    if (!db.hostKeys.some((h) => h.host === hostField(addr, port)) && addr.startsWith("198.51.100.")) return { ok: false, text: "Host-Schlëssel net bekannt – ophuelen.", hostkey_unknown: true, addr, port };
+    return addr.includes("203.") ? { ok: false, text: `${addr}: SSH Timeout no 10 s` } : { ok: true, text: `${addr}: SSH ok, Debian 13` };
+  });
+
+  // SSH keys and host keys
+  const KEYNAME = /^[a-z0-9_-]{1,40}$/;
+  const usedBy = (name: string) => {
+    const tg = db.settings.targets;
+    return [...tg.pve_nodes, ...tg.ssh_hosts, ...tg.unraid].filter((h) => (h.key || "default") === name).map((h) => h.name);
+  };
+  const fakeFp = () => "SHA256:" + Array.from({ length: 43 }, () => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 62)]).join("");
+  on("GET", "/ssh/keys", (req) => (need(req, "admin"), db.sshKeys.map((k) => ({ ...k, used_by: usedBy(k.name) }))));
+  on("POST", "/ssh/keys", async (req) => {
+    const a = need(req, "admin");
+    const b = req.body ?? {};
+    const name = String(b.name ?? "");
+    if (!KEYNAME.test(name)) fail(400, "Numm: kleng Buschtawen, Zuelen, - an _ (max. 40).");
+    if (db.sshKeys.some((k) => k.name === name)) fail(409, `De Schlëssel „${name}“ gëtt et schonn.`);
+    if (!b.generate) {
+      const pk = String(b.private_key ?? "");
+      if (!pk.includes("PRIVATE KEY")) fail(400, "Dat ass kee private Schlëssel.");
+      if (pk.includes("ENCRYPTED") || pk.includes("aes256")) fail(400, "De Schlëssel huet e Passwuert. Patchwarden brauch e Schlëssel ouni Passwuert.");
+    }
+    await sleep(600);
+    const k = { name, type: "ED25519", fingerprint: fakeFp(), comment: String(b.comment || `patchwarden-${name}`), created: now(), source: b.generate ? "generated" : "uploaded",
+      readonly: false, public_key: `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMock${name}KeyOnlyForTheMockMode ${b.comment || `patchwarden-${name}`}`, used_by: [] } as const;
+    db.sshKeys.push({ ...k, used_by: [] });
+    db.addAudit(a.username, "ssh", `Schlëssel ${name} (${k.source})`);
+    return { name, type: k.type, fingerprint: k.fingerprint, public_key: k.public_key };
+  });
+  on("DELETE", "/ssh/keys/:name", (req, m) => {
+    const a = need(req, "admin");
+    const name = decodeURIComponent(m[1]);
+    if (name === "default") fail(400, "De Standard-Schlëssel kënnt aus /secrets a kann hei net geläscht ginn.");
+    const i = db.sshKeys.findIndex((k) => k.name === name);
+    if (i < 0) fail(404, "Onbekannte Schlëssel.");
+    const used = usedBy(name);
+    if (used.length) fail(409, `De Schlëssel gëtt nach gebraucht vun: ${used.join(", ")}`);
+    db.sshKeys.splice(i, 1);
+    db.addAudit(a.username, "ssh", `Schlëssel ${name} geläscht`);
+    return { ok: true };
+  });
+  const hostField = (addr: string, port: number) => (port === 22 ? addr : `[${addr}]:${port}`);
+  on("GET", "/ssh/hostkeys", (req) => (need(req, "admin"), db.hostKeys));
+  on("POST", "/ssh/hostkeys/scan", async (req) => {
+    need(req, "admin");
+    const addr = String(req.body?.addr ?? "").trim();
+    const port = Number(req.body?.port ?? 22) || 22;
+    if (!addr) fail(400, "Ongëlteg Adress.");
+    await sleep(900);
+    if (addr.startsWith("203.")) fail(502, "Keng Host-Schlësselen kritt. Adress a Port kontrolléieren.");
+    const host = hostField(addr, port);
+    const known = new Set(db.hostKeys.filter((h) => h.host === host).map((h) => h.key));
+    const keys = [`ssh-ed25519 AAAAmock${addr.replace(/\W/g, "")}ed`, `ecdsa-sha2-nistp256 AAAAmock${addr.replace(/\W/g, "")}ec`, `ssh-rsa AAAAmock${addr.replace(/\W/g, "")}rsa`];
+    return { addr, port, host, keys: keys.map((k) => ({ key: k, type: k.split(" ")[0], fingerprint: fakeFp(), known: known.has(k) })) };
+  });
+  on("POST", "/ssh/hostkeys/trust", (req) => {
+    const a = need(req, "admin");
+    const addr = String(req.body?.addr ?? "").trim();
+    const port = Number(req.body?.port ?? 22) || 22;
+    const keys: string[] = Array.isArray(req.body?.keys) ? req.body.keys : [];
+    if (!keys.length) fail(400, "Keng Schlësselen ausgewielt.");
+    const host = hostField(addr, port);
+    db.hostKeys = [...db.hostKeys.filter((h) => !(h.managed && h.host === host)), ...keys.map((k) => ({ host, type: k.split(" ")[0], key: k, fingerprint: fakeFp(), managed: true }))];
+    db.addAudit(a.username, "ssh", `Host-Schlëssel ${host} (${keys.length})`);
+    return { host, keys: keys.length };
+  });
+  on("DELETE", "/ssh/hostkeys", (req) => {
+    const a = need(req, "admin");
+    const host = hostField(String(req.body?.addr ?? ""), Number(req.body?.port ?? 22) || 22);
+    const before = db.hostKeys.length;
+    db.hostKeys = db.hostKeys.filter((h) => !(h.managed && h.host === host));
+    if (db.hostKeys.length === before) fail(404, "Dee Host-Schlëssel steet net an der verwalter Lëscht.");
+    db.addAudit(a.username, "ssh", `Host-Schlëssel ${host} ewech`);
+    return { host };
   });
 
   // users

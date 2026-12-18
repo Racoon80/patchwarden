@@ -305,7 +305,15 @@ export interface VerifyResult {
 }
 
 // ---------------------------------------------------------------- settings
-export interface NamedAddr {
+/** Optional SSH settings of a host (defaults: root, 22, no jump, key "default"). */
+export interface SshOpts {
+  user?: string;
+  port?: number;
+  /** name of another configured host, or user@addr[:port] */
+  jump?: string;
+  key?: string;
+}
+export interface NamedAddr extends SshOpts {
   name: string;
   addr: string;
 }
@@ -313,13 +321,11 @@ export interface SshHost extends NamedAddr {
   kind: string;
   /** outside access goes through this host: warn before it reboots */
   gateway?: boolean;
-  user?: string;
-  jump?: string;
 }
 export interface UnraidHost extends NamedAddr {
   docker: "local" | "ssh";
 }
-export interface LibvirtSettings {
+export interface LibvirtSettings extends SshOpts {
   host: string;
   addr: string;
   map: Record<string, string>;
@@ -355,13 +361,55 @@ type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? (T[K] extends unk
 export type SettingsPatch = DeepPartial<Omit<Settings, "oidc">> & {
   oidc?: DeepPartial<Settings["oidc"]> & { client_secret?: string };
 };
-export interface TestTargetBody {
+export interface TestTargetBody extends SshOpts {
   kind: string;
   addr: string;
 }
 export interface TestTargetResult {
   ok: boolean;
   text: string;
+  /** the host key is not trusted yet: offer to fetch it */
+  hostkey_unknown?: boolean;
+  addr?: string;
+  port?: number;
+}
+
+// ---------------------------------------------------------------- SSH keys and host keys
+export interface SshKey {
+  name: string;
+  type: string;
+  fingerprint: string;
+  comment: string;
+  created: IsoLocal | null;
+  source: "secrets" | "generated" | "uploaded";
+  readonly: boolean;
+  public_key: string;
+  used_by: string[];
+}
+export interface SshKeyNew {
+  name: string;
+  generate?: boolean;
+  comment?: string;
+  private_key?: string;
+}
+export interface SshKeyCreated {
+  name: string;
+  type: string;
+  fingerprint: string;
+  public_key: string;
+}
+export interface HostKey {
+  host: string;
+  type: string;
+  key: string;
+  fingerprint: string;
+  managed: boolean;
+}
+export interface HostKeyScan {
+  addr: string;
+  port: number;
+  host: string;
+  keys: { key: string; type: string; fingerprint: string; known: boolean }[];
 }
 
 // ---------------------------------------------------------------- users, audit, system

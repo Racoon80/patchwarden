@@ -60,11 +60,9 @@ def peer(exclude=None):
     raise RuntimeError("keen PVE-Node äntwert")
 
 
-def ssh_close(addr, user="root"):
+def ssh_close(addr, user=None):
     """Drop the shared SSH connection (before a reboot, so the next call opens a fresh one)."""
-    import subprocess
-    subprocess.run(["ssh", "-o", f"ControlPath=/tmp/pw-ssh-%r@%h", "-O", "exit", f"{user}@{addr}"],
-                   capture_output=True, timeout=10)
+    pw.ssh_close(addr, user)
 
 
 # ---------------------------------------------------------------- generic: run where, baseline, apt
@@ -72,7 +70,7 @@ def ssh_close(addr, user="root"):
 class Where:
     """How to run a shell command on the target: on a host over SSH, or inside an LXC via pct exec."""
 
-    def __init__(self, addr, vmid=None, user="root"):
+    def __init__(self, addr, vmid=None, user=None):
         self.addr, self.vmid, self.user = addr, vmid, user
 
     def run(self, cmd, timeout=900, check=False):
@@ -137,7 +135,7 @@ def apt_upgrade(w, kind):
     return out
 
 
-def wait_ssh(addr, old_boot, timeout=900, user="root"):
+def wait_ssh(addr, old_boot, timeout=900, user=None):
     """Wait until the host answers with a NEW boot id."""
     deadline = time.time() + timeout
     time.sleep(20)
@@ -153,7 +151,7 @@ def wait_ssh(addr, old_boot, timeout=900, user="root"):
     return False
 
 
-def reboot(addr, user="root"):
+def reboot(addr, user=None):
     pw.ssh(addr, "systemd-run --on-active=3 --unit=pw-reboot systemctl reboot >/dev/null 2>&1 || "
                  "(sleep 3; reboot) >/dev/null 2>&1 &", 30, user=user)
     ssh_close(addr, user)

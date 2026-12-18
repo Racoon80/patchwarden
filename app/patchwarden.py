@@ -140,19 +140,91 @@ def api_token():
 
 # ---------------------------------------------------------------- ssh
 
-def ssh_args(addr, cmd, user="root", jump=None):
-    """ssh command line. Host keys are pinned in /secrets/known_hosts (no TOFU)."""
-    args = ["ssh", "-i", SSH_KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-            "-o", f"UserKnownHostsFile={KNOWN_HOSTS}", "-o", "StrictHostKeyChecking=yes",
-            "-o", "ServerAliveInterval=15", "-o", "LogLevel=ERROR",
-            # one TCP connection per host: many short SSH connections trip the UDM IPS (emerging-scan)
-            "-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/pw-ssh-%r@%h", "-o", "ControlPersist=300"]
+# Managed from the web page (Settings -> SSH): keys in /data/ssh/keys/<name>, trusted host keys in
+# /data/ssh/known_hosts. The mounted /secrets/id_ed25519 is the key "default" and /secrets/known_hosts is
+# always read too, so an install that only uses /secrets behaves exactly as before.
+SSH_DIR = os.path.join(DATA, "ssh")
+SSH_KEYS_DIR = os.path.join(SSH_DIR, "keys")
+MANAGED_KNOWN_HOSTS = os.path.join(SSH_DIR, "known_hosts")
+KEY_NAME = re.compile(r"^[a-z0-9_-]{1,40}$")
+
+
+def key_path(name):
+    if not name or name == "default":
+        return SSH_KEY
+    if not KEY_NAME.match(name):
+        raise ValueError(f"bad key name {name!r}")
+    return os.path.join(SSH_KEYS_DIR, name)
+
+
+def ssh_hosts_index(c=None):
+    """Name and address -> SSH settings (name, addr, user, port, jump, key) of every configured host."""
+    c = c or conf()
+    idx = {}
+
+    def add(name, addr, h):
+        if not addr:
+            return
+        s = {k: h.get(k) for k in ("user", "port", "jump", "key") if h.get(k) not in (None, "")}
+        s.update(name=name or addr, addr=addr)
+        for k in (addr, name):
+            if k and k not in idx:
+                idx[k] = s
+
+    pve = c.get("pve") or {}
+    for n, a in (pve.get("nodes") or {}).items():
+        add(n, a, (pve.get("ssh") or {}).get(n) or {})
+    for h in c.get("ssh_hosts", []):
+        add(h.get("name"), h.get("addr"), h)
+    for h in c.get("unraid", []):
+        add(h.get("name"), h.get("addr"), h)
+    lv = c.get("libvirt") or {}
+    add(lv.get("host"), lv.get("addr"), lv)
+    return idx
+
+
+def _ssh_base(key):
+    return ["ssh", "-i", key_path(key), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+            "-o", f"UserKnownHostsFile={MANAGED_KNOWN_HOSTS} {KNOWN_HOSTS}", "-o", "StrictHostKeyChecking=yes",
+            "-o", "LogLevel=ERROR"]
+
+
+def _jump_opts(jump, idx, depth):
+    """A jump that names a configured host goes through ProxyCommand with that host's own key, user and port
+    (-J would use the destination's options). Anything else (user@addr[:port]) is passed to -J as before."""
+    j = idx.get(jump)
+    if not j or depth > 3:
+        return ["-J", jump]
+    port = int(j.get("port") or 22)
+    inner = _ssh_base(j.get("key")) + ["-p", str(port)]
+    if j.get("jump"):
+        inner += _jump_opts(j["jump"], idx, depth + 1)
+    inner += ["-W", "%h:%p", f"{j.get('user') or 'root'}@{j['addr']}"]
+    return ["-o", "ProxyCommand=" + " ".join(shlex.quote(a) for a in inner)]
+
+
+def ssh_args(addr, cmd, user=None, jump=None, port=None, key=None, shared=True):
+    """ssh command line for a host. User, port, jump host and key come from the host's settings (looked up by
+    address or name) unless given. Host keys must be known already (no TOFU)."""
+    idx = ssh_hosts_index()
+    h = idx.get(addr, {})
+    user = user or h.get("user") or "root"
+    port = int(port or h.get("port") or 22)
+    key = key or h.get("key") or "default"
+    jump = jump if jump is not None else h.get("jump")
+    target = h.get("addr") or addr
+    args = _ssh_base(key) + ["-o", "ServerAliveInterval=15"]
+    if shared:
+        # one TCP connection per host: many short SSH connections can trip an IPS (port-scan rules)
+        args += ["-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/pw-ssh-%r@%h:%p", "-o", "ControlPersist=300"]
+    if port != 22:
+        args += ["-p", str(port)]
     if jump:
-        args += ["-J", jump]
-    return args + [f"{user}@{addr}", cmd]
+        args += _jump_opts(jump, idx, 0)
+    return args + [f"{user}@{target}"] + ([cmd] if cmd is not None else [])
 
 
-def ssh(addr, cmd, timeout=300, user="root", jump=None, check=False):
+def ssh(addr, cmd, timeout=300, user=None, jump=None, check=False):
     for wait in (5, 10, None):
         p = subprocess.run(ssh_args(addr, cmd, user, jump), capture_output=True, text=True, timeout=timeout,
                            errors="replace")
@@ -163,6 +235,28 @@ def ssh(addr, cmd, timeout=300, user="root", jump=None, check=False):
     if p.returncode != 0 and (check or not p.stdout):
         raise RuntimeError(f"ssh {addr}: rc={p.returncode} {p.stderr.strip()[:300]}")
     return p.stdout
+
+
+def ssh_close(addr, user=None):
+    """Drop the shared connection to a host (before a reboot, so the next call opens a fresh one)."""
+    h = ssh_hosts_index().get(addr, {})
+    port = int(h.get("port") or 22)
+    subprocess.run(["ssh", "-o", "ControlPath=/tmp/pw-ssh-%r@%h:%p", "-p", str(port), "-O", "exit",
+                    f"{user or h.get('user') or 'root'}@{h.get('addr') or addr}"], capture_output=True, timeout=10)
+
+
+HOSTKEY_ERR = re.compile(r"Host key verification failed|No [A-Z0-9-]+ host key is known|"
+                         r"REMOTE HOST IDENTIFICATION HAS CHANGED", re.I)
+
+
+def ssh_probe(addr, cmd="hostname; uptime", timeout=25, **opts):
+    """One try without retry and without a shared connection, for the test button: (rc, stdout, stderr)."""
+    args = ssh_args(addr, cmd, opts.get("user"), opts.get("jump"), opts.get("port"), opts.get("key"), shared=False)
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, errors="replace")
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout"
+    return p.returncode, p.stdout, p.stderr
 
 
 # One snippet for every Linux system with packages. Output sections are split on @@ markers.
@@ -435,7 +529,7 @@ def collect_ssh_hosts(c):
     targets, skipped = [], []
     for h in c.get("ssh_hosts", []):
         try:
-            out = ssh(h["addr"], PKG_SNIPPET, 600, user=h.get("user", "root"), jump=h.get("jump"))
+            out = ssh(h["addr"], PKG_SNIPPET, 600)
             targets.append(pkg_target(f"{h['kind']}:{h['name']}", h["kind"], h["name"], h["name"], out))
         except Exception as e:
             skipped.append({"id": f"{h['kind']}:{h['name']}", "name": h["name"], "why": str(e)[:200]})

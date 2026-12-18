@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 
 import patchwarden as pw
 
-from . import auth, data, db, settings
+from . import auth, data, db, settings, sshkeys
 from .i18n import lang_of, msg, tr
 
 VERSION = "2.0.0"
@@ -550,13 +551,92 @@ async def new_token(request: Request, u=Depends(admin)):
 
 @app.post("/api/settings/test-target")
 async def test_target(request: Request, u=Depends(admin)):
+    """Try SSH with the host's settings; values sent by the page (not saved yet) win."""
     b = await body_json(request)
     addr = str(b.get("addr", ""))
     if not settings.ADDR.match(addr):
         raise HTTPException(400, {"error": "Ongëlteg Adress."})
-    out = await off(pw.ssh, addr, "hostname; uptime", 20)
-    ok = bool(out and out.strip())
-    return {"ok": ok, "text": out.strip()[:300] if ok else tr("Keng Äntwert iwwer SSH.", lang_of(request))}
+    lang = lang_of(request)
+    opts = settings._ssh_opts(b, addr)
+    rc, out, err = await off(pw.ssh_probe, addr, "hostname; uptime", 25, **opts)
+    if rc == 0 and out.strip():
+        return {"ok": True, "text": out.strip()[:300]}
+    h = pw.ssh_hosts_index().get(addr, {})
+    port = int(opts.get("port") or h.get("port") or 22)
+    if pw.HOSTKEY_ERR.search(err or ""):
+        changed = "IDENTIFICATION HAS CHANGED" in (err or "").upper()
+        text = "Den Host-Schlëssel huet geännert – kontrolléieren an nei ophuelen." if changed else \
+            "Host-Schlëssel net bekannt – ophuelen."
+        return {"ok": False, "text": tr(text, lang), "hostkey_unknown": True, "addr": h.get("addr") or addr,
+                "port": port}
+    if re.search(r"Permission denied", err or ""):
+        return {"ok": False, "text": tr("Login refuséiert: de Schlëssel ass um Host net an authorized_keys.", lang)}
+    return {"ok": False, "text": tr("Keng Äntwert iwwer SSH.", lang) + (f" ({err.strip()[:160]})" if err.strip() else "")}
+
+
+# ---------------------------------------------------------------- SSH keys and host keys (admin)
+
+def _no_readonly(request):
+    if READONLY:
+        raise HTTPException(409, {"error": "Test-Modus: näischt gëtt geännert."})
+
+
+@app.get("/api/ssh/keys")
+async def ssh_keys(u=Depends(admin)):
+    return await off(sshkeys.list_keys)
+
+
+@app.post("/api/ssh/keys")
+async def ssh_key_add(request: Request, u=Depends(admin)):
+    _no_readonly(request)
+    b = await body_json(request)
+    name = str(b.get("name", ""))
+    if b.get("generate"):
+        res = await off(sshkeys.generate, name, str(b.get("comment") or ""))
+        how = "generate"
+    else:
+        res = await off(sshkeys.upload, name, b.get("private_key"))
+        how = "upload"
+    db.audit(u["username"], auth.client_ip(request), "ssh.key." + how, {"name": name, "fingerprint": res["fingerprint"]})
+    return res
+
+
+@app.delete("/api/ssh/keys/{name}")
+async def ssh_key_delete(name: str, request: Request, u=Depends(admin)):
+    _no_readonly(request)
+    await off(sshkeys.delete, name)
+    db.audit(u["username"], auth.client_ip(request), "ssh.key.delete", {"name": name})
+    return {"ok": True}
+
+
+@app.get("/api/ssh/hostkeys")
+async def ssh_hostkeys(u=Depends(admin)):
+    return await off(sshkeys.list_hostkeys)
+
+
+@app.post("/api/ssh/hostkeys/scan")
+async def ssh_hostkeys_scan(request: Request, u=Depends(admin)):
+    _no_readonly(request)
+    b = await body_json(request)
+    return await off(sshkeys.scan, b.get("addr"), b.get("port", 22))
+
+
+@app.post("/api/ssh/hostkeys/trust")
+async def ssh_hostkeys_trust(request: Request, u=Depends(admin)):
+    _no_readonly(request)
+    b = await body_json(request)
+    res = await off(sshkeys.trust, b.get("addr"), b.get("port", 22), b.get("keys"))
+    db.audit(u["username"], auth.client_ip(request), "ssh.hostkey.trust", res)
+    return res
+
+
+@app.delete("/api/ssh/hostkeys")
+async def ssh_hostkeys_delete(request: Request, u=Depends(admin)):
+    _no_readonly(request)
+    b = await body_json(request)
+    res = await off(sshkeys.untrust, b.get("addr"), b.get("port", 22))
+    db.audit(u["username"], auth.client_ip(request), "ssh.hostkey.delete", res)
+    return res
 
 
 @app.get("/api/users")

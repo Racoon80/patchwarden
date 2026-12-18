@@ -7,7 +7,7 @@ from fastapi import HTTPException
 
 import patchwarden as pw
 
-from . import auth
+from . import auth, sshkeys
 from .i18n import msg
 
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -31,7 +31,8 @@ def get():
                 "max_image_gb": round(c.get("max_image_bytes", 20 * 2**30) / 2**30, 1),
                 "night_exclude": list(c.get("night_exclude", []))},
         "report": {"enabled": True, "only_new": True, "time": "07:30"} | (c.get("report") or {}),
-        "targets": {"pve_nodes": [{"name": k, "addr": v} for k, v in ((c.get("pve") or {}).get("nodes") or {}).items()],
+        "targets": {"pve_nodes": [{"name": k, "addr": v} | ((c.get("pve") or {}).get("ssh") or {}).get(k, {})
+                                  for k, v in ((c.get("pve") or {}).get("nodes") or {}).items()],
                     "ssh_hosts": list(c.get("ssh_hosts", [])), "unraid": list(c.get("unraid", [])),
                     "libvirt": c.get("libvirt") or {"host": "", "addr": "", "map": {}, "note": {}}},
         "api": {"clients": list(c.get("api_clients", [])), "token_set": bool(pw.api_token())},
@@ -73,13 +74,62 @@ def _host(h, what, kinds=None):
         if k not in kinds:
             _bad(msg("{what}: ongëltegen Typ.", what=what))
         out["kind" if "vps" in kinds else "docker"] = k
-    # optional keys the page does not edit: keep them when the list is saved
     if h.get("gateway"):
         out["gateway"] = True
-    for key in ("user", "jump"):
-        if isinstance(h.get(key), str) and h[key].strip():
-            out[key] = h[key].strip()
+    out.update(_ssh_opts(h, what))
     return out
+
+
+USER = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")
+JUMP = re.compile(r"^([a-z_][a-z0-9_.-]{0,31}@)?[A-Za-z0-9.-]{1,253}(:\d{1,5})?$")
+
+
+def _ssh_opts(h, what):
+    """Optional SSH settings of a host: user, port, jump (host name or user@addr[:port]), key."""
+    out = {}
+    user = str(h.get("user") or "").strip()
+    if user:
+        if not USER.match(user):
+            _bad(msg("{what}: ongëltege SSH-Benotzer.", what=what))
+        out["user"] = user
+    port = h.get("port")
+    if port not in (None, "", 22, "22"):
+        try:
+            port = int(port)
+        except (TypeError, ValueError):
+            port = 0
+        if not 1 <= port <= 65535:
+            _bad(msg("{what}: Port 1 bis 65535.", what=what))
+        out["port"] = port
+    jump = str(h.get("jump") or "").strip()
+    if jump:
+        if not (NAME.match(jump) or JUMP.match(jump)):
+            _bad(msg("{what}: ongëltege Sprong-Host.", what=what))
+        out["jump"] = jump
+    key = str(h.get("key") or "").strip()
+    if key and key != "default":
+        if not sshkeys.exists(key):
+            _bad(msg("{what}: de Schlëssel „{key}“ gëtt et net.", what=what, key=key))
+        out["key"] = key
+    return out
+
+
+def _check_jumps(new):
+    """Every jump must name a configured host or look like user@addr[:port]; no host may jump to itself."""
+    idx = pw.ssh_hosts_index(new)
+    for h in {id(v): v for v in idx.values()}.values():
+        seen, cur = {h["name"]}, h
+        while cur.get("jump"):
+            j = cur["jump"]
+            if j not in idx:
+                if not JUMP.match(j) or not any(ch in j for ch in "@.:"):
+                    _bad(msg("{what}: Sprong-Host „{jump}“ ass net bekannt.", what=h["name"], jump=j))
+                break
+            nxt = idx[j]
+            if nxt["name"] in seen:
+                _bad(msg("{what}: d'Sprong-Hosts dréien sech am Krees.", what=h["name"]))
+            seen.add(nxt["name"])
+            cur = nxt
 
 
 def put(body):
@@ -124,7 +174,10 @@ def put(body):
         t = body["targets"]
         if "pve_nodes" in t:
             nodes = [_host(h, "PVE-Node") for h in t["pve_nodes"]]
-            new["pve"] = (new.get("pve") or {}) | {"nodes": {h["name"]: h["addr"] for h in nodes}}
+            new["pve"] = (new.get("pve") or {}) | {
+                "nodes": {h["name"]: h["addr"] for h in nodes},
+                "ssh": {h["name"]: {k: h[k] for k in ("user", "port", "jump", "key") if k in h}
+                        for h in nodes if any(k in h for k in ("user", "port", "jump", "key"))}}
         if "ssh_hosts" in t:
             new["ssh_hosts"] = [_host(h, "SSH-Host", ["vps", "vm", "server"]) for h in t["ssh_hosts"]]
         if "unraid" in t:
@@ -136,6 +189,8 @@ def put(body):
             new["libvirt"] = {"host": str(lv.get("host", ""))[:64], "addr": str(lv.get("addr", ""))[:253],
                               "map": {str(k)[:100]: str(v)[:100] for k, v in lv.get("map", {}).items()},
                               "note": {str(k)[:100]: str(v)[:300] for k, v in lv.get("note", {}).items()}}
+            new["libvirt"].update(_ssh_opts(lv, "libvirt"))
+        _check_jumps(new)
     if "api" in body and "clients" in body["api"]:
         cl = body["api"]["clients"]
         try:

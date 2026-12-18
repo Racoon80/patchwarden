@@ -1095,3 +1095,53 @@ table.t.inner th {
     bottom: 10px;
   }
 }
+
+/* ---------------------------------------------------------------- SSH settings */
+.edit-t tr.has-ssh > td {
+  border-bottom: 0;
+}
+.edit-t tr.ssh-row > td {
+  padding-top: 0;
+}
+.ssh-row details > summary,
+.ssh-block > summary {
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 0 6px;
+  list-style: revert;
+}
+.ssh-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mute);
+  letter-spacing: 0.03em;
+}
+.ssh-fields {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) 90px minmax(160px, 1.4fr) minmax(160px, 1.2fr);
+  gap: 10px;
+  padding: 4px 0 10px;
+}
+.ssh-block {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.code-box {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+  margin: 0;
+  white-space: pre-wrap;
+}
+textarea.input {
+  width: 100%;
+  resize: vertical;
+  font-size: 12px;
+}
+@media (max-width: 760px) {
+  .ssh-fields {
+    grid-template-columns: 1fr 1fr;
+  }
+}

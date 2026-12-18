@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type {
   AuditEntry,
+  HostKey,
+  SshKey,
   Backup,
   CveRow,
   Item,
@@ -101,6 +103,17 @@ export class MockDb {
   audit: AuditEntry[];
   log: string[];
   settings: Settings;
+  sshKeys: SshKey[] = [
+    { name: "default", type: "ED25519", fingerprint: "SHA256:k3Vx9mQe2bN7yT1rZp0aWc8dLf5hJ4sUo6iGvXqRtYc", comment: "patchwarden@tower", created: null, source: "secrets", readonly: true,
+      public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockDefaultKeyOnlyForTheMockModeXXXXXXXXXXXX patchwarden@tower", used_by: [] },
+    { name: "vps", type: "ED25519", fingerprint: "SHA256:Qm4bT8wZ1nC5vR2xY7kL0pH3sD6fG9jE1aU4iO8tWq", comment: "patchwarden-vps", created: "2026-12-10T09:12:00", source: "generated", readonly: false,
+      public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockVpsKeyOnlyForTheMockModeYYYYYYYYYYYYYYYY patchwarden-vps", used_by: [] },
+  ];
+  hostKeys: HostKey[] = [
+    { host: "192.0.2.31", type: "ssh-ed25519", key: "ssh-ed25519 AAAAmockpve1", fingerprint: "SHA256:pve1Xk2mQ9sT4vB7nC1zR8yL5wH3dF6gJ0aE2iU9oPq", managed: false },
+    { host: "192.0.2.33", type: "ssh-ed25519", key: "ssh-ed25519 AAAAmockpve2", fingerprint: "SHA256:pve2Ab3cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4yZ", managed: false },
+    { host: "[198.51.100.7]:2222", type: "ssh-ed25519", key: "ssh-ed25519 AAAAmockvps", fingerprint: "SHA256:vpsZz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2Rr1Qq0Pp9Oo8Nn7M", managed: true },
+  ];
   history = new Map<string, { at: string; what: string; by: string }[]>();
   progress: Progress | null = null;
   scanRunning = false;

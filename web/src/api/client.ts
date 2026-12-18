@@ -81,7 +81,7 @@ export const api = {
   post: <T>(path: string, body?: unknown, opt?: RequestOptions) => request<T>("POST", path, body ?? {}, opt),
   put: <T>(path: string, body: unknown, opt?: RequestOptions) => request<T>("PUT", path, body, opt),
   patch: <T>(path: string, body: unknown, opt?: RequestOptions) => request<T>("PATCH", path, body, opt),
-  del: <T>(path: string, opt?: RequestOptions) => request<T>("DELETE", path, undefined, opt),
+  del: <T>(path: string, body?: unknown, opt?: RequestOptions) => request<T>("DELETE", path, body, opt),
 };
 
 /** Build "?a=1&b=2" from an object, skipping empty values. */

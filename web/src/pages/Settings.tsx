@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useNewApiToken, useSaveSettings, useSettings, useTestTarget } from "../api/hooks";
 import { errorText } from "../api/client";
-import type { Role, Settings, SettingsPatch, TestTargetResult } from "../api/types";
+import type { Role, Settings, SettingsPatch, SshOpts, TestTargetResult } from "../api/types";
+import { HostKeyDialog, SshFields, SshTab, sshSummary } from "./SettingsSsh";
 import { PageHeader } from "../components/Layout";
 import { Alert, Badge, Button, CopyButton, ErrorBox, Field, IconButton, Input, Loading, Select, Switch, Tabs, TagInput } from "../components/ui";
 import { Confirm, Modal } from "../components/Overlay";
@@ -10,12 +11,13 @@ import { useToast } from "../components/Toasts";
 import { ROLE } from "../lib/labels";
 import { t, tk } from "../i18n";
 
-type TabKey = "schedule" | "run" | "report" | "targets" | "api" | "oidc" | "web";
+type TabKey = "schedule" | "run" | "report" | "targets" | "ssh" | "api" | "oidc" | "web";
 const TABS: { value: TabKey; label: string; sections: (keyof Settings)[] }[] = [
   { value: "schedule", label: tk("Zäitplang"), sections: ["schedule"] },
   { value: "run", label: tk("Nuecht-Laf"), sections: ["run"] },
   { value: "report", label: tk("Rapport"), sections: ["report"] },
   { value: "targets", label: tk("Ziler"), sections: ["targets"] },
+  { value: "ssh", label: tk("SSH"), sections: [] },
   { value: "api", label: tk("Hermes-API"), sections: ["api"] },
   { value: "oidc", label: tk("Login / OIDC"), sections: ["oidc"] },
   { value: "web", label: tk("Web"), sections: ["web"] },
@@ -252,6 +254,7 @@ export default function SettingsPage() {
         )}
 
         {tab === "targets" && <TargetsTab draft={draft} upd={upd} err={err} />}
+        {tab === "ssh" && <SshTab />}
 
         {tab === "api" && <ApiTab draft={draft} upd={upd} />}
 
@@ -344,24 +347,21 @@ function NumField({ id, label, value, onChange, error, hint }: { id: string; lab
 }
 
 // ---------------------------------------------------------------- targets tab
-function TestButton({ kind, addr }: { kind: string; addr: string }) {
+const sshOf = (h: SshOpts): SshOpts => ({ user: h.user, port: h.port, jump: h.jump, key: h.key });
+
+function TestButton({ kind, addr, ssh = {} }: { kind: string; addr: string; ssh?: SshOpts }) {
   const tt = useTestTarget();
   const [res, setRes] = useState<TestTargetResult | null>(null);
+  const [hk, setHk] = useState(false);
   useEffect(() => setRes(null), [addr]);
+  const run = () =>
+    tt.mutate(
+      { kind, addr: addr.trim(), ...sshOf(ssh) },
+      { onSuccess: setRes, onError: (e) => setRes({ ok: false, text: errorText(e) }) },
+    );
   return (
     <div className="test-cell">
-      <Button
-        size="sm"
-        icon="pulse"
-        busy={tt.isPending}
-        disabled={!addr.trim()}
-        onClick={() =>
-          tt.mutate(
-            { kind, addr: addr.trim() },
-            { onSuccess: setRes, onError: (e) => setRes({ ok: false, text: errorText(e) }) },
-          )
-        }
-      >
+      <Button size="sm" icon="pulse" busy={tt.isPending} disabled={!addr.trim()} onClick={run}>
         {t("Test")}
       </Button>
       {res && (
@@ -370,6 +370,12 @@ function TestButton({ kind, addr }: { kind: string; addr: string }) {
         </Badge>
       )}
       {res && <span className={`test-text ${res.ok ? "ok-t" : "bad-t"}`}>{res.text}</span>}
+      {res?.hostkey_unknown && (
+        <Button size="sm" icon="key" onClick={() => setHk(true)}>
+          {t("Ophuelen")}
+        </Button>
+      )}
+      <HostKeyDialog open={hk} onClose={() => setHk(false)} addr={res?.addr ?? addr.trim()} port={res?.port ?? ssh.port ?? 22} onTrusted={run} />
     </div>
   );
 }
@@ -377,6 +383,8 @@ function TestButton({ kind, addr }: { kind: string; addr: string }) {
 function TargetsTab({ draft, upd, err }: { draft: Settings; upd: Upd; err: Err }) {
   const tg = draft.targets;
   const set = (patch: Partial<Settings["targets"]>) => upd("targets", patch);
+  const hostNames = [...tg.pve_nodes, ...tg.ssh_hosts, ...tg.unraid].map((h) => h.name).filter(Boolean);
+  const clean = (v: SshOpts): SshOpts => ({ user: v.user || undefined, port: v.port || undefined, jump: v.jump || undefined, key: v.key || undefined });
   return (
     <div className="stack" style={{ gap: 16 }}>
       <Panel
@@ -390,6 +398,9 @@ function TargetsTab({ draft, upd, err }: { draft: Settings; upd: Upd; err: Err }
       >
         <HostTable
           rows={tg.pve_nodes}
+          hosts={hostNames}
+          nameOf={(h) => h.name}
+          onSsh={(i, v) => set({ pve_nodes: tg.pve_nodes.map((x, j) => (j === i ? { ...x, ...clean(v) } : x)) })}
           empty={t("Keng Proxmox-Noden.")}
           cols={[t("Numm"), t("Adress")]}
           render={(h, i) => (
@@ -402,7 +413,7 @@ function TargetsTab({ draft, upd, err }: { draft: Settings; upd: Upd; err: Err }
                 <RowErr e={err(`targets.pve_nodes.${i}.name`) ?? err(`targets.pve_nodes.${i}.addr`)} />
               </td>
               <td>
-                <TestButton kind="pve-node" addr={h.addr} />
+                <TestButton kind="pve-node" addr={h.addr} ssh={h} />
               </td>
               <td>
                 <IconButton icon="trash" label={t("{x} ewechhuelen", { x: h.name || "Node" })} onClick={() => set({ pve_nodes: tg.pve_nodes.filter((_, j) => j !== i) })} />
@@ -423,6 +434,9 @@ function TargetsTab({ draft, upd, err }: { draft: Settings; upd: Upd; err: Err }
       >
         <HostTable
           rows={tg.ssh_hosts}
+          hosts={hostNames}
+          nameOf={(h) => h.name}
+          onSsh={(i, v) => set({ ssh_hosts: tg.ssh_hosts.map((x, j) => (j === i ? { ...x, ...clean(v) } : x)) })}
           empty={t("Keng SSH-Hosten.")}
           cols={[t("Numm"), t("Typ"), t("Adress")]}
           render={(h, i) => (
@@ -447,7 +461,7 @@ function TargetsTab({ draft, upd, err }: { draft: Settings; upd: Upd; err: Err }
                 <RowErr e={err(`targets.ssh_hosts.${i}.name`) ?? err(`targets.ssh_hosts.${i}.addr`)} />
               </td>
               <td>
-                <TestButton kind={h.kind} addr={h.addr} />
+                <TestButton kind={h.kind} addr={h.addr} ssh={h} />
               </td>
               <td>
                 <IconButton icon="trash" label={t("{x} ewechhuelen", { x: h.name || "Host" })} onClick={() => set({ ssh_hosts: tg.ssh_hosts.filter((_, j) => j !== i) })} />
@@ -468,6 +482,9 @@ function TargetsTab({ draft, upd, err }: { draft: Settings; upd: Upd; err: Err }
       >
         <HostTable
           rows={tg.unraid}
+          hosts={hostNames}
+          nameOf={(h) => h.name}
+          onSsh={(i, v) => set({ unraid: tg.unraid.map((x, j) => (j === i ? { ...x, ...clean(v) } : x)) })}
           empty={t("Keen Unraid.")}
           cols={[t("Numm"), t("Adress"), "Docker"]}
           render={(h, i) => (
@@ -491,7 +508,7 @@ function TargetsTab({ draft, upd, err }: { draft: Settings; upd: Upd; err: Err }
                 />
               </td>
               <td>
-                <TestButton kind="unraid" addr={h.addr} />
+                <TestButton kind="unraid" addr={h.addr} ssh={h} />
               </td>
               <td>
                 <IconButton icon="trash" label={t("{x} ewechhuelen", { x: h.name || "Unraid" })} onClick={() => set({ unraid: tg.unraid.filter((_, j) => j !== i) })} />
@@ -510,6 +527,15 @@ function TargetsTab({ draft, upd, err }: { draft: Settings; upd: Upd; err: Err }
             <Input id="lv-addr" className="mono" value={tg.libvirt.addr} invalid={!!err("targets.libvirt.addr")} onChange={(e) => set({ libvirt: { ...tg.libvirt, addr: e.target.value } })} />
           </Field>
         </div>
+        {tg.libvirt.addr && (
+          <details className="ssh-block">
+            <summary>
+              <span className="ssh-tag">SSH</span> <span className="mono faint">{sshSummary(tg.libvirt)}</span>
+            </summary>
+            <SshFields value={sshOf(tg.libvirt)} onChange={(v) => set({ libvirt: { ...tg.libvirt, ...clean(v) } })} hosts={hostNames} self={tg.libvirt.host} />
+            <TestButton kind="libvirt" addr={tg.libvirt.addr} ssh={tg.libvirt} />
+          </details>
+        )}
         <KvEditor
           title={t("VM → SSH-Adress")}
           keyLabel={t("VM-Numm")}
@@ -534,8 +560,9 @@ function RowErr({ e }: { e: string | null }) {
   return e ? <div className="err small-err">{e}</div> : null;
 }
 
-function HostTable<T>({ rows, cols, render, empty }: { rows: T[]; cols: string[]; render: (r: T, i: number) => ReactNode; empty: string }) {
+function HostTable<T extends SshOpts>({ rows, cols, render, empty, onSsh, hosts, nameOf }: { rows: T[]; cols: string[]; render: (r: T, i: number) => ReactNode; empty: string; onSsh?: (i: number, v: SshOpts) => void; hosts?: string[]; nameOf?: (r: T) => string }) {
   if (!rows.length) return <p className="mute">{empty}</p>;
+  const span = cols.length + 2;
   return (
     <div className="table-wrap bordered">
       <table className="t compact edit-t">
@@ -552,7 +579,21 @@ function HostTable<T>({ rows, cols, render, empty }: { rows: T[]; cols: string[]
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={i}>{render(r, i)}</tr>
+            <Fragment key={i}>
+              <tr className={onSsh ? "has-ssh" : undefined}>{render(r, i)}</tr>
+              {onSsh && (
+                <tr className="ssh-row">
+                  <td colSpan={span}>
+                    <details>
+                      <summary>
+                        <span className="ssh-tag">SSH</span> <span className="mono faint">{sshSummary(r)}</span>
+                      </summary>
+                      <SshFields value={sshOf(r)} onChange={(v) => onSsh(i, v)} hosts={hosts ?? []} self={nameOf ? nameOf(r) : ""} />
+                    </details>
+                  </td>
+                </tr>
+              )}
+            </Fragment>
           ))}
         </tbody>
       </table>
