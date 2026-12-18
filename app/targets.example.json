@@ -1,0 +1,34 @@
+{
+  "scan_time": "05:30",
+  "scan_host": "tower",
+  "api_clients": ["192.0.2.50"],
+  "web_url": "http://192.0.2.10:8080",
+  "night_run_enabled": true,
+  "night_time": "02:30",
+  "night_last_start": "04:30",
+  "night_pve_last_start": "03:45",
+  "night_unraid_last_start": "03:30",
+  "stable_seconds": 60,
+  "rollback_keep_days": 7,
+  "max_image_bytes": 21474836480,
+  "backup_max_bytes": 64424509440,
+  "night_exclude": ["patchwarden", "minio"],
+  "backup_store_containers": ["minio"],
+  "unraid": [
+    {"name": "tower", "addr": "192.0.2.10", "docker": "local"},
+    {"name": "nas2", "addr": "192.0.2.20", "docker": "ssh"}
+  ],
+  "pve": {
+    "nodes": {"pve1": "192.0.2.31", "pve2": "192.0.2.32", "pve3": "192.0.2.33"}
+  },
+  "ssh_hosts": [
+    {"name": "vps-web", "kind": "vps", "addr": "203.0.113.20"},
+    {"name": "vps-gateway", "kind": "vps", "addr": "gw.example.org", "gateway": true}
+  ],
+  "libvirt": {
+    "host": "tower",
+    "addr": "192.0.2.10",
+    "map": {"pve:pve3": "PVE-3"},
+    "note": {"Windows 11": "Windows is not supported"}
+  }
+}

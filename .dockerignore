@@ -1,0 +1,7 @@
+**/node_modules
+web/dist
+**/__pycache__
+**/*.bak-*
+*.retired
+app/static
+.git

@@ -1,0 +1,19 @@
+# Patchwarden — quick start. Copy app/targets.example.json to ./targets.json and edit it, put the SSH key
+# and the S3 settings into ./secrets (see README), then: docker compose up -d  ->  http://<host>:8080
+services:
+  patchwarden:
+    image: ghcr.io/racoon80/patchwarden:latest
+    container_name: patchwarden
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Luxembourg
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data                                  # database, settings, scan results, run history
+      - ./secrets:/secrets:ro                         # id_ed25519, known_hosts, rustfs.env (all chmod 600)
+      - ./targets.json:/app/targets.json:ro           # first configuration; the web page saves changes to ./data
+      - /var/run/docker.sock:/var/run/docker.sock     # local Docker inventory + image scans (see README: security)
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}
