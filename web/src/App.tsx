@@ -1,4 +1,19 @@
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { lazy as reactLazy, Suspense, useEffect, type ComponentType, type ReactNode } from "react";
+
+// A page chunk that fails to load (new version deployed while the tab was open): reload once, see main.tsx.
+function lazy<T extends ComponentType<object>>(load: () => Promise<{ default: T }>) {
+  return reactLazy(() =>
+    load().catch((err: unknown) => {
+      const last = Number(sessionStorage.getItem("pw-chunk-reload") || 0);
+      if (Date.now() - last > 30_000) {
+        sessionStorage.setItem("pw-chunk-reload", String(Date.now()));
+        window.location.reload();
+        return new Promise<{ default: T }>(() => {});
+      }
+      throw err;
+    }),
+  );
+}
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { onUnauthorized } from "./api/client";
