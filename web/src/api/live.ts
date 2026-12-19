@@ -2,6 +2,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { invalidateFor, keys } from "./hooks";
+import { getLang } from "../i18n";
 import type { ChangedEvent, Dashboard, Progress, StateEvent } from "./types";
 
 export type LiveStatus = "connecting" | "open" | "down";
@@ -56,7 +57,7 @@ export function useEventStream(enabled: boolean) {
     const connect = () => {
       if (stopped) return;
       set({ status: attempt ? "down" : "connecting" });
-      es = new EventSource("/api/events", { withCredentials: true });
+      es = new EventSource("/api/events?lang=" + getLang(), { withCredentials: true });
       es.onopen = () => {
         attempt = 0;
         set({ status: "open" });

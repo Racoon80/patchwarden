@@ -6,7 +6,10 @@ Times are local ISO strings without a zone (`2026-12-17T05:30:00`, Europe/Luxemb
 ## Auth and security
 - Session cookie `pw_session` (HttpOnly, SameSite=Strict). The frontend never sees the token.
 - **Every non-GET request** must send the header `X-Patchwarden: 1` (CSRF guard). Without it the answer is 403.
-- **Language:** the page sends `Accept-Language: lb|de|fr|en`. Error texts (`error`), `act` results (`text`) and the dashboard `attention[].text` come back in that language (default lb). The codes `"login"` and `"role"` are never translated. The legacy Hermes routes (`/report`, `/status` …) always answer in Luxembourgish.
+- **Language:** the page sends `Accept-Language: lb|de|fr|en`. Error texts (`error`), `act` results (`text`) and the dashboard `attention[].text` come back in that language (default lb). Texts the engine stored in Luxembourgish
+  (`what`, `manual`, `night_note`, `why`, `error`, `stopped`, `step`) are translated phrase by phrase on the way out
+  (`PHRASES` in `app/server/i18n.py`); `/api/events` takes `?lang=` because EventSource cannot set headers.
+  The codes `"login"` and `"role"` are never translated. The legacy Hermes routes (`/report`, `/status` …) always answer in Luxembourgish.
 - `401 {"error":"login"}` → show the login page. `403 {"error":"role"}` → no right (hide the button).
 - Roles: `viewer` (read only) < `approver` (decide, start updates, scan) < `admin` (settings, users, audit, system).
 - Error body is always `{"error": "<Luxembourgish text for the user>"}`.

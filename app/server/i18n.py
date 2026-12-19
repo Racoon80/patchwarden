@@ -3,8 +3,10 @@
 The Luxembourgish text is the key. Texts with values are built with msg("{n} Ziler", n=3): the result is a
 normal str (Luxembourgish, so logs, the audit and the chat reports stay as they were) that also
 remembers its template, so tr() can translate it for one request. Values that are themselves texts are
-translated too. Unknown texts and lb pass through unchanged.
+translated too. Texts that are no key go through the engine phrases (PHRASES below); lb passes unchanged.
 """
+import re
+
 LANGS = ("lb", "de", "fr", "en")
 
 
@@ -42,7 +44,8 @@ def tr(text, lang):
             return tpl.format(**vals)
         except (KeyError, IndexError, ValueError):
             return str(text)
-    return T.get(text, {}).get(lang, text)
+    hit = T.get(text, {}).get(lang)
+    return hit if hit is not None else engine_text(text, lang)
 
 
 # key (lb) -> {de, fr, en}
@@ -300,3 +303,222 @@ T = {
     "Mat Authentik aloggen": {"de": "Mit Authentik anmelden", "fr": "Se connecter avec Authentik",
                               "en": "Sign in with Authentik"},
 }
+
+
+# --- texts of the engine (scan, night run, backup). They are stored ready-made in items.json and nights/*.json and
+# often put together from parts ("40 Paketer, nei gestart, Servicer ok"), so they are translated phrase by phrase.
+# Names, versions and raw command output in between stay as they are. New engine text -> add its phrases here.
+# phrase (lb) -> (de, fr, en)
+PHRASES = {
+    # what an update is
+    "neit Image": ("neues Image", "nouvelle image", "new image"),
+    "Paketer": ("Pakete", "paquets", "packages"),
+    "Sécherheet": ("Sicherheit", "sécurité", "security"),
+    # why the robot does not do it
+    "nach net automatesch": ("noch nicht automatisch", "pas encore automatique", "not automatic yet"),
+    "net automatesch": ("nicht automatisch", "pas automatique", "not automatic"),
+    "Etapp": ("Etappe", "étape", "stage"),
+    "Docker op": ("Docker auf", "Docker sur", "Docker on"),
+    "gëtt net automatesch gemaach (eegen Prozedur / Patchwarden hänkt drun)": (
+        "wird nicht automatisch gemacht (eigene Prozedur / Patchwarden hängt davon ab)",
+        "n'est pas fait automatiquement (procédure propre / Patchwarden en dépend)",
+        "not done automatically (own procedure / Patchwarden depends on it)"),
+    "Datebank op engem bewegleche Tag": ("Datenbank auf einem beweglichen Tag", "base de données sur un tag mobile",
+                                         "database on a moving tag"),
+    "kéint eng nei Haaptversioun sinn, mat der Hand": (
+        "könnte eine neue Hauptversion sein, von Hand", "pourrait être une nouvelle version majeure, à la main",
+        "could be a new major version, do it by hand"),
+    "Image op en Digest fixéiert": ("Image auf einen Digest fixiert", "image fixée sur un digest",
+                                    "image pinned to a digest"),
+    "mat der Hand gestart": ("von Hand gestartet", "démarré à la main", "started by hand"),
+    "mat der Hand": ("von Hand", "à la main", "by hand"),
+    "gëtt et net méi": ("gibt es nicht mehr", "n'existe plus", "no longer exists"),
+    "Nextcloud-AIO-Mastercontainer feelt": ("Nextcloud-AIO-Mastercontainer fehlt",
+                                            "le mastercontainer Nextcloud AIO manque",
+                                            "Nextcloud AIO mastercontainer is missing"),
+    "gëtt vun der Nextcloud AppAPI verwalt – an Nextcloud ënner Apps aktualiséieren": (
+        "wird von der Nextcloud AppAPI verwaltet – in Nextcloud unter Apps aktualisieren",
+        "géré par Nextcloud AppAPI – à mettre à jour dans Nextcloud sous Applications",
+        "managed by the Nextcloud AppAPI – update it in Nextcloud under Apps"),
+    "weder Unraid-Template nach Compose": ("weder Unraid-Template noch Compose", "ni modèle Unraid ni Compose",
+                                           "neither Unraid template nor Compose"),
+    "Compose-Labelen onvollstänneg": ("Compose-Labels unvollständig", "labels Compose incomplets",
+                                      "Compose labels incomplete"),
+    "den Update géif Paketer ewechhuelen": ("das Update würde Pakete entfernen",
+                                           "la mise à jour supprimerait des paquets", "the update would remove packages"),
+    "onbekannte VPS": ("unbekannter VPS", "VPS inconnu", "unknown VPS"),
+    "onbekannten Unraid": ("unbekannter Unraid", "Unraid inconnu", "unknown Unraid"),
+    "nëmmen ee PVE-Node pro Nuecht – déi nächst Nuecht": (
+        "nur ein PVE-Node pro Nacht – nächste Nacht", "un seul nœud PVE par nuit – la nuit prochaine",
+        "only one PVE node per night – next night"),
+    "dës Nuecht gouf schonn e PVE-Node gemaach – déi nächst Nuecht": (
+        "diese Nacht wurde schon ein PVE-Node gemacht – nächste Nacht",
+        "un nœud PVE a déjà été fait cette nuit – la nuit prochaine",
+        "a PVE node was already done this night – next night"),
+    "Cluster net gesond": ("Cluster nicht gesund", "cluster en mauvais état", "cluster not healthy"),
+    "Cluster ouni Quorum": ("Cluster ohne Quorum", "cluster sans quorum", "cluster without quorum"),
+    "Node am Maintenance": ("Node in Wartung", "nœud en maintenance", "node in maintenance"),
+    "HA-Servicer am Feeler": ("HA-Dienste im Fehlerzustand", "services HA en erreur", "HA services in error"),
+    "Array net gestart": ("Array nicht gestartet", "array non démarré", "array not started"),
+    "Parity-Check / Rebuild leeft": ("Parity-Check / Rebuild läuft", "contrôle de parité / reconstruction en cours",
+                                     "parity check / rebuild running"),
+    "Zäitfënster eriwwer": ("Zeitfenster vorbei", "fenêtre horaire dépassée", "time window is over"),
+    "Net gemaach": ("Nicht gemacht", "Pas fait", "Not done"),
+    "brauch d'Hand – de Rescht vun der Nuecht gouf gestoppt": (
+        "braucht Handarbeit – der Rest der Nacht wurde gestoppt",
+        "nécessite une intervention – le reste de la nuit a été arrêté",
+        "needs manual action – the rest of the night was stopped"),
+    "Scan oder Nuetslaf leeft schonn": ("Scan oder Nachtlauf läuft schon", "un scan ou une exécution est déjà en cours",
+                                        "a scan or night run is already running"),
+    # steps of a run
+    "AIO: Backup an Update": ("AIO: Backup und Update", "AIO : sauvegarde et mise à jour", "AIO: backup and update"),
+    "2. Laf nom Mastercontainer-Update": ("2. Lauf nach dem Mastercontainer-Update",
+                                          "2e passage après la mise à jour du mastercontainer",
+                                          "2nd pass after the mastercontainer update"),
+    "Gesondheets-Check": ("Gesundheitscheck", "contrôle de santé", "Health check"),
+    "Zréckrollen": ("Zurückrollen", "Retour en arrière", "Rolling back"),
+    "Ofhängeg Container nei erstallt": ("Abhängige Container neu erstellt", "Conteneurs dépendants recréés",
+                                        "Dependent containers recreated"),
+    "Servicer op aner Node réckelen": ("Dienste auf andere Nodes verschieben", "Déplacement des services vers d'autres nœuds",
+                                       "Moving services to other nodes"),
+    "Neistart": ("Neustart", "Redémarrage", "Restart"),
+    "Kontroll": ("Kontrolle", "Vérification", "Check"),
+    "waart": ("wartet", "en attente", "waiting"),
+    # results: containers
+    "Container feelt": ("Container fehlt", "conteneur manquant", "container is missing"),
+    "war virdrun gestoppt": ("war vorher gestoppt", "était arrêté avant", "was stopped before"),
+    "leeft net": ("läuft nicht", "ne fonctionne pas", "not running"),
+    "leeft": ("läuft", "en marche", "running"),
+    "huet sech nei gestart": ("hat sich neu gestartet", "a redémarré tout seul", "restarted by itself"),
+    "net gesond bannent 5 Minutten": ("nicht gesund innerhalb von 5 Minuten", "pas en bonne santé après 5 minutes",
+                                      "not healthy within 5 minutes"),
+    "näischt geännert, al Versioun leeft weider": ("nichts geändert, alte Version läuft weiter",
+                                                  "rien de modifié, l'ancienne version continue",
+                                                  "nothing changed, the old version keeps running"),
+    "Test: Zréckrollen erzwongen": ("Test: Zurückrollen erzwungen", "Test : retour en arrière forcé",
+                                    "Test: rollback forced"),
+    "mam AIO-Update": ("mit dem AIO-Update", "avec la mise à jour AIO", "with the AIO update"),
+    "AIO-Interface kucken (Backup ass do)": ("AIO-Oberfläche prüfen (Backup ist da)",
+                                             "vérifier l'interface AIO (sauvegarde disponible)",
+                                             "check the AIO interface (backup exists)"),
+    "AIO-Skript mat Feeler, Container lafen": ("AIO-Skript mit Fehler, Container laufen",
+                                               "erreur du script AIO, les conteneurs tournent",
+                                               "AIO script failed, containers are running"),
+    "Backup gemaach": ("Backup gemacht", "sauvegarde faite", "backup done"),
+    "Container nei": ("Container neu", "conteneurs renouvelés", "containers renewed"),
+    # results: packages, nodes, Unraid
+    "nei gestart": ("neu gestartet", "redémarré", "restarted"),
+    "Servicer ok": ("Dienste ok", "services ok", "services ok"),
+    "Servicer net méi um Lafen": ("Dienste laufen nicht mehr", "services arrêtés", "services no longer running"),
+    "Container net méi um Lafen": ("Container laufen nicht mehr", "conteneurs arrêtés", "containers no longer running"),
+    "nei gescheitert": ("neu fehlgeschlagen", "nouveaux échecs", "newly failed"),
+    "Snapshot zréck, leeft": ("Snapshot zurückgesetzt, läuft", "snapshot restauré, en marche",
+                              "snapshot restored, running"),
+    "no dem Neistart net erëm do": ("nach dem Neustart nicht wieder da", "pas revenu après le redémarrage",
+                                    "did not come back after the restart"),
+    "kee SSH": ("kein SSH", "pas de SSH", "no SSH"),
+    "apt gescheitert": ("apt fehlgeschlagen", "échec d'apt", "apt failed"),
+    "HA-Servicer verloossen den Node net": ("HA-Dienste verlassen den Node nicht", "les services HA ne quittent pas le nœud",
+                                           "HA services do not leave the node"),
+    "bleift am Maintenance": ("bleibt in Wartung", "reste en maintenance", "stays in maintenance"),
+    "Node erëm do, mee Cluster/PVE-Servicer net ok": ("Node wieder da, aber Cluster/PVE-Dienste nicht ok",
+                                                      "nœud revenu, mais cluster/services PVE pas ok",
+                                                      "node is back, but cluster/PVE services not ok"),
+    "Servicer sinn op aneren Noden": ("Dienste sind auf anderen Nodes", "les services sont sur d'autres nœuds",
+                                      "services are on other nodes"),
+    "Maintenance aus, mee net all HA-Servicer erëm gestart": (
+        "Wartung aus, aber nicht alle HA-Dienste wieder gestartet",
+        "maintenance terminée, mais tous les services HA n'ont pas redémarré",
+        "maintenance off, but not all HA services started again"),
+    "PVE-Servicer net all aktiv": ("nicht alle PVE-Dienste aktiv", "services PVE pas tous actifs",
+                                   "not all PVE services active"),
+    "PVE-Servicer": ("PVE-Dienste", "services PVE", "PVE services"),
+    "keen PVE-Node äntwert": ("kein PVE-Node antwortet", "aucun nœud PVE ne répond", "no PVE node answers"),
+    "Zoustand net liesbar": ("Zustand nicht lesbar", "état illisible", "state not readable"),
+    "ass no 15 Min. nach net fäerdeg – keen Neistart": (
+        "ist nach 15 Min. noch nicht fertig – kein Neustart", "pas terminé après 15 min – pas de redémarrage",
+        "not finished after 15 min – no restart"),
+    "Neistart um Enn vun der Nuecht": ("Neustart am Ende der Nacht", "redémarrage à la fin de la nuit",
+                                       "restart at the end of the night"),
+    "no 30 Min. nach net erëm do": ("nach 30 Min. noch nicht wieder da", "pas revenu après 30 min",
+                                    "not back after 30 min"),
+    "al Versioun läit op": ("alte Version liegt auf", "ancienne version dans", "old version is in"),
+    "erëm do": ("wieder da", "de retour", "back"),
+    "net erëm do": ("nicht wieder da", "pas revenus", "not back"),
+    "Versioun": ("Version", "version", "version"),
+    "amplaz": ("statt", "au lieu de", "instead of"),
+    "Neistart ass net geschitt": ("Neustart ist nicht erfolgt", "le redémarrage n'a pas eu lieu",
+                                  "the restart did not happen"),
+    "Update ass um Stick, Neistart mat der Hand": ("Update ist auf dem Stick, Neustart von Hand",
+                                                  "mise à jour sur la clé, redémarrage à la main",
+                                                  "update is on the stick, restart by hand"),
+    # backup
+    "gescheitert": ("fehlgeschlagen", "échoué", "failed"),
+    "Quell": ("Quelle", "source", "source"),
+    "ass eidel": ("ist leer", "est vide", "is empty"),
+    "Appdata ze grouss fir de Backup": ("Appdata zu groß für das Backup", "appdata trop volumineux pour la sauvegarde",
+                                        "appdata too large for the backup"),
+    "kann net an de RustFS geséchert ginn (et hänkt selwer drun)": (
+        "kann nicht in RustFS gesichert werden (es hängt selbst davon ab)",
+        "ne peut pas être sauvegardé dans RustFS (il en dépend lui-même)",
+        "cannot be backed up to RustFS (it depends on it itself)"),
+    "keen Backup fir": ("kein Backup für", "pas de sauvegarde pour", "no backup for"),
+    "keng Pfade": ("keine Pfade", "aucun chemin", "no paths"),
+    "stëmmt net": ("stimmt nicht", "ne correspond pas", "does not match"),
+    "Dateien ok": ("Dateien ok", "fichiers ok", "files ok"),
+    "Keng tar-Dateien am Backup.": ("Keine tar-Dateien im Backup.", "Aucun fichier tar dans la sauvegarde.",
+                                    "No tar files in the backup."),
+    # scan
+    "Image ze grouss fir de Scan": ("Image zu groß für den Scan", "image trop volumineuse pour le scan",
+                                    "image too large to scan"),
+    "Container mat enger Image-ID gestart, keen Tag": ("Container mit einer Image-ID gestartet, kein Tag",
+                                                       "conteneur démarré avec un ID d'image, pas de tag",
+                                                       "container started with an image ID, no tag"),
+    "net am Gaang": ("läuft nicht", "arrêté", "not running"),
+    "kee Zougang": ("kein Zugang", "pas d'accès", "no access"),
+    # usual words in the notes of the settings (VMs that are not checked)
+    "nach keen SSH-Zougang": ("noch kein SSH-Zugang", "pas encore d'accès SSH", "no SSH access yet"),
+    "Host-Schlëssel/Passwuert feelt": ("Host-Schlüssel/Passwort fehlt", "clé d'hôte/mot de passe manquant",
+                                       "host key/password is missing"),
+    "Schlëssel feelt": ("Schlüssel fehlt", "clé manquante", "key is missing"),
+    "refuséiert": ("abgelehnt", "refusé", "refused"),
+    "net ënnerstëtzt": ("nicht unterstützt", "non pris en charge", "not supported"),
+    "mécht seng Updates selwer": ("macht seine Updates selbst", "fait ses mises à jour lui-même",
+                                  "does its own updates"),
+    "Samschdeg": ("Samstag", "samedi", "Saturday"),
+    # history
+    "verschafft bis": ("verschoben bis", "reporté au", "snoozed until"),
+    "Feeler": ("Fehler", "erreur", "error"),
+}
+_PHRASE = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(p) for p in sorted(PHRASES, key=len, reverse=True)) + r")(?!\w)")
+
+
+def engine_text(text, lang):
+    n = {"de": 0, "fr": 1, "en": 2}[lang]
+    return _PHRASE.sub(lambda m: PHRASES[m.group(0)][n], text)
+
+
+# fields of the API answers that carry engine texts; big lists without any are passed through untouched
+FIELDS = {"what", "manual", "night_note", "why", "error", "stopped", "step", "scan_error", "registry_error", "dependents"}
+SKIP = {"vulns", "top", "packages", "upgradable"}
+
+
+def localize(obj, lang):
+    """Copy of an API answer with its engine texts translated (the input may be a shared cache: never changed)."""
+    if lang == "lb" or lang not in LANGS:
+        return obj
+    if isinstance(obj, list):
+        return [localize(x, lang) for x in obj]
+    if not isinstance(obj, dict):
+        return obj
+    out = {}
+    for k, v in obj.items():
+        if k in SKIP:
+            out[k] = v
+        elif k in FIELDS and isinstance(v, str):
+            out[k] = tr(v, lang)
+        elif k in FIELDS and isinstance(v, list):
+            out[k] = [tr(x, lang) if isinstance(x, str) else localize(x, lang) for x in v]
+        else:
+            out[k] = localize(v, lang)
+    return out

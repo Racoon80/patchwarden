@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 import patchwarden as pw
 
 from . import auth, data, db, settings, sshkeys
-from .i18n import lang_of, msg, tr
+from .i18n import LANGS, lang_of, localize, msg, tr
 
 VERSION = "2.0.0"
 WWW = os.environ.get("PW_WWW", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "www"))
@@ -399,22 +399,22 @@ async def dashboard(request: Request, u=Depends(viewer)):
     lang = lang_of(request)
     for a in d.get("attention") or []:
         a["text"] = tr(a.get("text"), lang)
-    return d
+    return localize(d, lang)
 
 
 @app.get("/api/items")
-async def items(status: str = "", u=Depends(viewer)):
+async def items(request: Request, status: str = "", u=Depends(viewer)):
     st = [s for s in status.split(",") if s] or None
-    return await off(data.items, st)
+    return localize(await off(data.items, st), lang_of(request))
 
 
 @app.get("/api/items/{item_id}")
-async def item(item_id: str, u=Depends(viewer)):
+async def item(request: Request, item_id: str, u=Depends(viewer)):
     await off(pw.recheck_manual, {item_id})  # opening an update shows the buttons as soon as the robot can do it
     r = await off(data.item_detail, item_id)
     if not r:
         raise HTTPException(404, {"error": "Dësen Update gëtt et net méi."})
-    return r
+    return localize(r, lang_of(request))
 
 
 @app.post("/api/items/act")
@@ -430,16 +430,16 @@ async def items_act(request: Request, u=Depends(approver)):
 
 
 @app.get("/api/inventory")
-async def inventory(kind: str = "", host: str = "", q: str = "", u=Depends(viewer)):
-    return await off(data.inventory_list, kind or None, host or None, q or None)
+async def inventory(request: Request, kind: str = "", host: str = "", q: str = "", u=Depends(viewer)):
+    return localize(await off(data.inventory_list, kind or None, host or None, q or None), lang_of(request))
 
 
 @app.get("/api/inventory/{tid:path}")
-async def inventory_target(tid: str, u=Depends(viewer)):
+async def inventory_target(request: Request, tid: str, u=Depends(viewer)):
     r = await off(data.inventory_target, urllib.parse.unquote(tid))
     if not r:
         raise HTTPException(404, {"error": "Onbekannt Zil."})
-    return r
+    return localize(r, lang_of(request))
 
 
 @app.get("/api/vulns")
@@ -448,16 +448,16 @@ async def vulns(severity: str = "", fixable: int = 0, kev: int = 0, q: str = "",
 
 
 @app.get("/api/runs")
-async def runs(limit: int = 50, u=Depends(viewer)):
-    return await off(data.runs, max(1, min(limit, 500)))
+async def runs(request: Request, limit: int = 50, u=Depends(viewer)):
+    return localize(await off(data.runs, max(1, min(limit, 500))), lang_of(request))
 
 
 @app.get("/api/runs/{file}")
-async def run(file: str, u=Depends(viewer)):
+async def run(request: Request, file: str, u=Depends(viewer)):
     r = await off(data.run, file)
     if not r:
         raise HTTPException(404, {"error": "Onbekannte Laf."})
-    return r
+    return localize(r, lang_of(request))
 
 
 @app.post("/api/scan")
@@ -472,7 +472,8 @@ async def scan(request: Request, u=Depends(approver)):
 
 
 @app.get("/api/events")
-async def events(request: Request, u=Depends(viewer)):
+async def events(request: Request, lang: str = "", u=Depends(viewer)):
+    lang = lang if lang in LANGS else lang_of(request)  # EventSource cannot send its own Accept-Language
     q = asyncio.Queue(maxsize=200)
     HUB.subs.add(q)
 
@@ -480,7 +481,7 @@ async def events(request: Request, u=Depends(viewer)):
         try:
             yield "retry: 3000\n\n"
             yield f"event: state\ndata: {json.dumps({'busy': pw.LOCK.locked(), 'scan_running': pw.SCANNING.is_set()})}\n\n"
-            yield f"event: progress\ndata: {json.dumps(progress_payload(), ensure_ascii=False)}\n\n"
+            yield f"event: progress\ndata: {json.dumps(localize(progress_payload(), lang), ensure_ascii=False)}\n\n"
             while True:
                 try:
                     ev, payload = await asyncio.wait_for(q.get(), 20)
@@ -490,7 +491,7 @@ async def events(request: Request, u=Depends(viewer)):
                     yield ": keep-alive\n\n"
                     continue
                 if ev == "progress":
-                    payload = progress_payload()
+                    payload = localize(progress_payload(), lang)
                 elif ev == "state":
                     payload = {"busy": pw.LOCK.locked(), "scan_running": pw.SCANNING.is_set()}
                 yield f"event: {ev}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
@@ -522,7 +523,7 @@ async def backup_verify(request: Request, u=Depends(admin)):
         lines = await off(data.verify_backup, prefix)
     except Exception as e:
         raise HTTPException(502, {"error": msg("Préiwung feelgeschloen: {e}", e=str(e)[:300])})
-    return {"ok": True, "text": "\n".join(lines)}
+    return {"ok": True, "text": "\n".join(tr(x, lang_of(request)) for x in lines)}
 
 
 # ---------------------------------------------------------------- settings, users, audit, system (admin)
