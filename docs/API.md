@@ -68,6 +68,8 @@ Level: 4 🔴 critical (KEV or CVSS≥9 fixable) · 3 🟠 high · 2 🟡 other 
 
 `POST /api/items/act` (approver): `{"action":"now"|"night"|"reject"|"undo"|"snooze","ids":[…],"until":"2026-12-24"?, "note":"…"?}`
 → `{"ok":true,"changed":5,"skipped":1,"text":"…"}` or `409 {"error":…}`.
+- Items marked `manual` are checked again on `now`/`night`, when one is opened (`GET /api/items/{id}`) and every
+  30 minutes, so a container that moved to Compose or got a template does not wait for the next scan.
 - `now` = queue + start immediately (same backup / check / rollback as the night). `night` = queue for the next night.
 - `reject` = never again for this version. `undo` = back to open. `snooze` = hide until the date (then open again).
 

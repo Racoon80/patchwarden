@@ -740,6 +740,38 @@ def mark_manual(items):
                     log("preflight", i["name"], e)
 
 
+def recheck_manual(ids=None):
+    """Ask again for items marked "by hand": the container may have moved to Compose or got a template since the
+    last scan. Only clears or rewords a mark, never sets a new one. ids = only these items. Returns how many changed."""
+    import night as nt
+    items = jload("items.json", {"items": {}})["items"]
+    changed = {}
+    for k, i in items.items():
+        if not i.get("manual") or i["kind"] != "docker" or i["status"] not in ("open", "queued", "snoozed", "failed") \
+                or (ids is not None and k not in ids):
+            continue
+        try:
+            nt.preflight(i)
+            why = None
+        except Exception as e:
+            if type(e).__name__ != "Refused":  # host not reachable: the old mark stays
+                log("recheck", i["name"], e)
+                continue
+            why = str(e)
+        if why != i["manual"]:
+            changed[k] = why
+    if not changed:
+        return 0
+    with DB:  # the checks above ran without the lock: change only this field in the current file
+        db = jload("items.json", {"items": {}, "next": 1})
+        for k, why in changed.items():
+            if k in db["items"]:
+                db["items"][k]["manual"] = why
+        jsave("items.json", db)
+    emit("changed", {"what": "items"})
+    return len(changed)
+
+
 def scan():
     if not LOCK.acquire(blocking=False):
         log("scan already running")

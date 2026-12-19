@@ -110,6 +110,8 @@ def act(action, ids, user, until=None, note=None):
     dst = {"now": "queued", "night": "queued", "reject": "rejected", "undo": "open", "snooze": "snoozed"}
     words = {"now": "elo maachen", "night": "fir d'Nuecht", "reject": "net maachen", "undo": "zréck op op",
              "snooze": msg("verschafft bis {until}", until=until)}
+    if dst[action] == "queued":
+        pw.recheck_manual({k for k in ids if isinstance(k, str)})
     with pw.DB:
         d = data.items_db()
         hit, gone = [], 0
@@ -191,6 +193,7 @@ def housekeeping():
         try:
             pw.wake_snoozed()
             db.prune()
+            pw.recheck_manual()
         except Exception as e:
             pw.log("housekeeping", e)
         time.sleep(1800)
@@ -407,6 +410,7 @@ async def items(status: str = "", u=Depends(viewer)):
 
 @app.get("/api/items/{item_id}")
 async def item(item_id: str, u=Depends(viewer)):
+    await off(pw.recheck_manual, {item_id})  # opening an update shows the buttons as soon as the robot can do it
     r = await off(data.item_detail, item_id)
     if not r:
         raise HTTPException(404, {"error": "Dësen Update gëtt et net méi."})
