@@ -19,7 +19,11 @@
     {"name": "nas2", "addr": "192.0.2.20", "docker": "ssh"}
   ],
   "pve": {
-    "nodes": {"pve1": "192.0.2.31", "pve2": "192.0.2.32", "pve3": "192.0.2.33"}
+    "nodes": {"pve1": "192.0.2.31", "pve2": "192.0.2.32", "pve3": "192.0.2.33"},
+    "pinned": {
+      "ct:100": {"pause_units": ["my-failover.timer"], "health": "http://192.0.2.40:8080/health"},
+      "ct:200": {}
+    }
   },
   "ssh_hosts": [
     {"name": "vps-web", "kind": "vps", "addr": "203.0.113.20"},

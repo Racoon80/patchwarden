@@ -79,6 +79,7 @@ The OIDC client secret is entered on the Settings page and stored in `data/secre
 | `scan_host` | the Unraid entry Patchwarden runs on (default: the one with `"docker": "local"`) |
 | `unraid` | `[{name, addr, docker: "local" \| "ssh"}]` — Unraid boxes; `local` uses the mounted Docker socket |
 | `pve.nodes` | `{name: addr}` — Proxmox VE nodes; their LXC containers and VMs are found through the cluster |
+| `pve.pinned` | HA services that a strict rule allows on one node only: `{"ct:100": {"pause_units": [...], "health": url}}`. They are stopped for the node's reboot and started after it. `pause_units` (e.g. a failover watchdog) are stopped on all nodes first and started again once `health` answers. Without an entry the update of that node is refused |
 | `ssh_hosts` | `[{name, kind: "vps" \| "vm" \| "server", addr, user?, jump?, gateway?}]` — plain Debian/Ubuntu hosts. `gateway: true` warns that outside access drops while it reboots |
 | `libvirt` | `{host, addr, map: {target id: VM name}, note: {VM name: why it is skipped}}` — VMs on an Unraid/libvirt host |
 | `night_run_enabled` | run approved items at night at all |

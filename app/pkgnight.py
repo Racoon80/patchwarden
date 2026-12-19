@@ -7,8 +7,9 @@ VPS reboot themselves when needed, PVE nodes go fully automatic (HA maintenance,
             no automatic rollback (no snapshot API key in patchwarden): failure = 🆘 with the backup path
   pve-node  cluster must be healthy (quorum, all nodes online, no node in maintenance, HA without errors)
             -> backup (/etc incl. /etc/pve, /root, /var/lib/pve-cluster) -> apt full-upgrade
-            -> new kernel? HA node-maintenance on, wait until every HA service left the node, reboot, wait for the
-               node to rejoin, maintenance off, wait until every HA service is started again
+            -> new kernel? stop the HA services that may run on no other node (strict node-affinity rule, see
+               conf pve.pinned), HA node-maintenance on, wait until every other HA service left the node, reboot,
+               wait for the node to rejoin, maintenance off, start the pinned ones, wait until all are started
             -> PVE services + cluster check. No rollback (a kernel cannot be un-installed safely at night).
 Refused (stays queued with a note): an upgrade that would REMOVE a package (apt simulation shows Remv), VMs (no
 access yet), another PVE node already done this night.
@@ -334,6 +335,64 @@ def units_ok(addr):
     return len(states) == len(PVE_UNITS) and all(s == "active" for s in states)
 
 
+def pinned_services(addr, node):
+    """Started HA services on `node` that a strict node-affinity rule allows on no other node: maintenance never
+    moves them, so they have to be stopped for a reboot."""
+    rules = json.loads(pw.ssh(addr, "pvesh get /cluster/ha/rules --output-format json", 60, check=True))
+    only = set()
+    for r in rules:
+        if r.get("type") != "node-affinity" or not r.get("strict") or r.get("disable"):
+            continue
+        if {n.split(":")[0].strip() for n in r.get("nodes", "").split(",")} == {node}:
+            only |= {x.strip() for x in r.get("resources", "").split(",")}
+    return sorted(sid for sid, v in ha_services(addr).items()
+                  if sid in only and v.get("node") == node and v.get("state") == "started")
+
+
+def ha_state(addr, sid, state, timeout=600):
+    pw.ssh(addr, f"ha-manager set {shlex.quote(sid)} --state {state}", 60, check=True)
+    if not wait_until(lambda: (ha_services(addr).get(sid) or {}).get("state") == state, timeout, 5):
+        raise RuntimeError(f"{sid}: HA-Status net „{state}“")
+
+
+def pause_units(conf, paused):
+    """Stop the configured units (failover watchdogs) on every node where they are active; each stop is recorded in
+    `paused` right away, so that a failure half way can be undone. An unreachable node is an error: its watchdog
+    could promote a standby while the primary is stopped."""
+    for unit in conf.get("pause_units", []):
+        u = shlex.quote(unit)
+        for name, a in nodes().items():
+            if pw.ssh(a, f"systemctl is-active {u}; true", 30, check=True).strip() != "active":
+                continue
+            paused.append((name, unit))
+            pw.ssh(a, f"systemctl stop {u}", 60, check=True)
+
+
+def start_pinned(addr, pins, paused):
+    """Start the pinned services again; the paused units only once every health URL answers. Both lists shrink as
+    things come back, so they always name what is still stopped."""
+    cfg = _c()["pve"].get("pinned") or {}
+    sids = list(pins)
+    for sid in sids:
+        ha_state(addr, sid, "started")
+        pins.remove(sid)
+    for sid in sids:
+        url = cfg[sid].get("health")
+        if url and not wait_until(lambda: "ok" in pw.ssh(
+                addr, f"curl -sf --max-time 10 {shlex.quote(url)} >/dev/null && echo ok || echo no", 30).split(), 600):
+            raise RuntimeError(f"{sid}: net gesond no 10 Min.")
+    while paused:
+        name, unit = paused[0]
+        pw.ssh(nodes()[name], f"systemctl start {shlex.quote(unit)}", 60, check=True)
+        paused.pop(0)
+
+
+def left_stopped(pins, paused):
+    """What a person has to start again after a failure."""
+    return "".join([f"; gestoppt: {', '.join(pins)}" if pins else "",
+                    f"; pauséiert: {', '.join(f'{u} ({n})' for n, u in paused)}" if paused else ""])
+
+
 def run_pve(item, dry, night_rec):
     node = item["target"].split(":", 1)[1]
     if any(r.get("mode") == "pve-node" and r.get("result") not in ("dry-run",) for r in night_rec.get("results", [])):
@@ -343,6 +402,11 @@ def run_pve(item, dry, night_rec):
     why = cluster_ok(other)
     if why:
         raise Refused("Cluster net gesond: " + why)
+    pins = pinned_services(other, node)
+    unknown = [p for p in pins if p not in (_c()["pve"].get("pinned") or {})]
+    if unknown:
+        # stopping one can trigger a failover elsewhere, so every pinned service needs a decision in the config
+        raise Refused("HA-Servicer däerf op keen anere Node, pve.pinned feelt: " + ", ".join(unknown))
     w = Where(addr)
     inst = simulate(w, "pve-node")
     res = {"num": item["num"], "name": item["name"], "mode": "pve-node", "packages": len(inst)}
@@ -363,28 +427,58 @@ def run_pve(item, dry, night_rec):
     pending, kern = kernel_pending(addr)
     if pending:
         res["kernel"] = f"{kern[0]} → {kern[1]}"
-        mine = [sid for sid, s in ha_services(other).items() if s.get("node") == node]
-        res["ha_moved"] = mine
-        pw.step("Servicer op aner Node réckelen")
-        pw.ssh(other, f"ha-manager crm-command node-maintenance enable {node}", 60, check=True)
+        res["ha_moved"] = [sid for sid, s in ha_services(other).items() if s.get("node") == node and sid not in pins]
+        res["ha_stopped"] = list(pins)
+        paused, maint, rebooting = [], False, False
         try:
+            if pins:
+                pw.step("Fest Servicer stoppen")
+                for sid in pins:
+                    pause_units(_c()["pve"]["pinned"][sid], paused)
+                for sid in pins:
+                    ha_state(other, sid, "stopped")
+            pw.step("Servicer op aner Node réckelen")
+            maint = True
+            pw.ssh(other, f"ha-manager crm-command node-maintenance enable {node}", 60, check=True)
             if not wait_until(lambda: not [s for s, v in ha_services(other).items()
                                            if v.get("node") == node and v.get("state") != "stopped"] or None, 1800):
                 raise RuntimeError("HA-Servicer verloossen den Node net (30 Min.)")
             pw.step("Neistart")
+            rebooting = True
             reboot(addr)
             if not wait_ssh(addr, before["boot"], 1200):
-                res.update(result="broken", why="Node no dem Neistart net erëm do – bleift am Maintenance",
-                           error="kee SSH")
+                res.update(result="broken", error="kee SSH",
+                           why="Node no dem Neistart net erëm do – bleift am Maintenance" + left_stopped(pins, paused))
                 return res
             if not wait_until(lambda: (units_ok(addr) and cluster_ok(other, allow_maint=node) is None) or None, 900):
-                res.update(result="broken", why="Node erëm do, mee Cluster/PVE-Servicer net ok – bleift am Maintenance",
-                           error=cluster_ok(other, allow_maint=node) or "PVE-Servicer")
+                res.update(result="broken", error=cluster_ok(other, allow_maint=node) or "PVE-Servicer",
+                           why="Node erëm do, mee Cluster/PVE-Servicer net ok – bleift am Maintenance"
+                               + left_stopped(pins, paused))
                 return res
         except Exception as e:
-            res.update(result="broken", error=str(e)[:300], why="Node bleift am Maintenance, Servicer sinn op aneren Noden")
+            res.update(result="broken", error=str(e)[:300])
+            if rebooting:
+                res["why"] = ("Node bleift am Maintenance, Servicer sinn op aneren Noden" + left_stopped(pins, paused))
+                return res
+            # not rebooted: the node still works, so put everything back
+            try:
+                if maint:
+                    pw.ssh(other, f"ha-manager crm-command node-maintenance disable {node}", 60, check=True)
+                start_pinned(other, pins, paused)
+                res["why"] = "keen Neistart, alles zréckgesat"
+            except Exception as e2:
+                pw.log("pve undo", node, e2)
+                res["why"] = "keen Neistart, Zrécksetzen gescheitert" + left_stopped(pins, paused)
             return res
-        pw.ssh(other, f"ha-manager crm-command node-maintenance disable {node}", 60, check=True)
+        try:
+            pw.ssh(other, f"ha-manager crm-command node-maintenance disable {node}", 60, check=True)
+            if pins or paused:
+                pw.step("Fest Servicer starten")
+                start_pinned(other, pins, paused)
+        except Exception as e:
+            res.update(result="broken", error=str(e)[:300],
+                       why="Node nei gestart, mee fest Servicer net ok" + left_stopped(pins, paused))
+            return res
         if not wait_until(lambda: all(v.get("state") == "started" for v in ha_services(other).values()
                                       if v.get("state") != "stopped") or None, 1200):
             res.update(result="broken", why="Maintenance aus, mee net all HA-Servicer erëm gestart",
