@@ -34,6 +34,7 @@ PHP_RECREATE = r"""<?php
 $docroot = '/usr/local/emhttp';
 require_once "$docroot/plugins/dynamix.docker.manager/include/DockerClient.php";
 $DockerClient = new DockerClient(); $DockerTemplates = new DockerTemplates();
+$var = (array)@parse_ini_file('/var/local/emhttp/var.ini');  // xmlToCommand takes TZ and HOST_HOSTNAME from it
 $start  = array_map(function($r){return strtok($r,' ');}, @file('/var/lib/docker/unraid-autostart', FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES) ?: []);
 $custom = DockerUtil::custom(); $subnet = DockerUtil::network($custom); $cpus = DockerUtil::cpus();
 $tmpl = $DockerTemplates->getUserTemplate($argv[1]);
