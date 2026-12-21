@@ -1108,9 +1108,17 @@ def serve():
     import uvicorn
     from server.app import app
     port = int(os.environ.get("PW_PORT", "8080"))
-    log("listening on", port)
-    uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning", proxy_headers=True,
-                forwarded_allow_ips=os.environ.get("PW_TRUSTED_PROXIES", "127.0.0.1"), access_log=False)
+    from server import mobile
+    ports = [port] + ([mobile.PORT] if mobile.public_url() else [])   # the second one: only for the iPhone app
+    socks = []
+    for p in ports:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("0.0.0.0", p))
+        socks.append(s)
+    log("listening on", *ports)
+    uvicorn.Server(uvicorn.Config(app, log_level="warning", proxy_headers=True, access_log=False,
+                                  forwarded_allow_ips=os.environ.get("PW_TRUSTED_PROXIES", "127.0.0.1"))).run(sockets=socks)
 
 
 import urllib.parse  # noqa: E402

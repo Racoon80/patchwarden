@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useNewApiToken, useSaveSettings, useSettings, useTestTarget } from "../api/hooks";
 import { errorText } from "../api/client";
-import type { Role, Settings, SettingsPatch, SshOpts, TestTargetResult } from "../api/types";
+import type { Role, Settings, SettingsPatch, SshHost, SshOpts, TestTargetResult } from "../api/types";
 import { HostKeyDialog, SshFields, SshTab, sshSummary } from "./SettingsSsh";
 import { PageHeader } from "../components/Layout";
 import { Alert, Badge, Button, CopyButton, ErrorBox, Field, IconButton, Input, Loading, Select, Switch, Tabs, TagInput } from "../components/ui";
@@ -427,53 +427,7 @@ function TargetsTab({ draft, upd, err }: { draft: Settings; upd: Upd; err: Err }
         />
       </Panel>
 
-      <Panel
-        title={t("SSH-Hosten")}
-        desc={t("VPS an aner Debian/Ubuntu-Maschinnen iwwer SSH.")}
-        actions={
-          <Button size="sm" icon="plus" onClick={() => set({ ssh_hosts: [...tg.ssh_hosts, { name: "", kind: "vps", addr: "" }] })}>
-            {t("Derbäi")}
-          </Button>
-        }
-      >
-        <HostTable
-          rows={tg.ssh_hosts}
-          hosts={hostNames}
-          nameOf={(h) => h.name}
-          onSsh={(i, v) => set({ ssh_hosts: tg.ssh_hosts.map((x, j) => (j === i ? { ...x, ...clean(v) } : x)) })}
-          empty={t("Keng SSH-Hosten.")}
-          cols={[t("Numm"), t("Typ"), t("Adress")]}
-          render={(h, i) => (
-            <>
-              <td>
-                <Input aria-label={t("Numm")} value={h.name} invalid={!!err(`targets.ssh_hosts.${i}.name`)} onChange={(e) => set({ ssh_hosts: tg.ssh_hosts.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
-              </td>
-              <td>
-                <Select
-                  label={t("Typ")}
-                  value={h.kind}
-                  onChange={(v) => set({ ssh_hosts: tg.ssh_hosts.map((x, j) => (j === i ? { ...x, kind: v } : x)) })}
-                  options={[
-                    { value: "vps", label: "VPS" },
-                    { value: "lxc", label: "LXC" },
-                    { value: "vm", label: "VM" },
-                  ]}
-                />
-              </td>
-              <td>
-                <Input aria-label={t("Adress")} className="mono" value={h.addr} invalid={!!err(`targets.ssh_hosts.${i}.addr`)} onChange={(e) => set({ ssh_hosts: tg.ssh_hosts.map((x, j) => (j === i ? { ...x, addr: e.target.value } : x)) })} />
-                <RowErr e={err(`targets.ssh_hosts.${i}.name`) ?? err(`targets.ssh_hosts.${i}.addr`)} />
-              </td>
-              <td>
-                <TestButton kind={h.kind} addr={h.addr} ssh={h} />
-              </td>
-              <td>
-                <IconButton icon="trash" label={t("{x} ewechhuelen", { x: h.name || "Host" })} onClick={() => set({ ssh_hosts: tg.ssh_hosts.filter((_, j) => j !== i) })} />
-              </td>
-            </>
-          )}
-        />
-      </Panel>
+      <SshGroups draft={draft} upd={upd} err={err} hostNames={hostNames} clean={clean} />
 
       <Panel
         title="Unraid"
@@ -557,6 +511,131 @@ function TargetsTab({ draft, upd, err }: { draft: Settings; upd: Upd; err: Err }
         />
       </Panel>
     </div>
+  );
+}
+
+/** SSH hosts under their own headings: the ones without a group first, then every group the admin made. */
+function SshGroups({ draft, upd, err, hostNames, clean }: { draft: Settings; upd: Upd; err: Err; hostNames: string[]; clean: (v: SshOpts) => SshOpts }) {
+  const hosts = draft.targets.ssh_hosts;
+  const set = (next: SshHost[]) => upd("targets", { ssh_hosts: next });
+  // a new group is empty: it lives here until its first host carries the name
+  const [empty, setEmpty] = useState<string[]>([]);
+  const [order, setOrder] = useState<string[]>([]);
+  const used = hosts.map((h) => h.group).filter((g): g is string => !!g);
+  const all = [...new Set([...order, ...used, ...empty])].filter((g) => used.includes(g) || empty.includes(g));
+  const add = () => {
+    let n = 1;
+    while (all.includes(`${t("Grupp")} ${n}`)) n++;
+    setEmpty([...empty, `${t("Grupp")} ${n}`]);
+  };
+  const rename = (from: string, to: string) => {
+    if (!to || to === from) return;
+    setOrder([...new Set(all.map((g) => (g === from ? to : g)))]);
+    setEmpty([...new Set(empty.map((g) => (g === from ? to : g)))]);
+    if (used.includes(from)) set(hosts.map((h) => (h.group === from ? { ...h, group: to } : h)));
+  };
+  const dissolve = (g: string) => {
+    setEmpty(empty.filter((x) => x !== g));
+    if (used.includes(g)) set(hosts.map((h) => (h.group === g ? { ...h, group: undefined } : h)));
+  };
+  return (
+    <>
+      {["", ...all].map((g, n) => (
+        <Panel
+          key={g || n}
+          title={g || t("SSH-Hosten")}
+          desc={g ? "" : t("VPS an aner Debian/Ubuntu-Maschinnen iwwer SSH.")}
+          actions={
+            <div className="row" style={{ gap: 6 }}>
+              {g ? (
+                <>
+                  <GroupName value={g} onDone={(v) => rename(g, v)} />
+                  <IconButton icon="trash" label={t("Grupp {x} opléisen, d'Hoste bleiwen", { x: g })} onClick={() => dissolve(g)} />
+                </>
+              ) : (
+                <Button size="sm" icon="plus" onClick={add}>
+                  {t("Grupp derbäi")}
+                </Button>
+              )}
+              <Button size="sm" icon="plus" onClick={() => set([...hosts, { name: "", kind: "vps", addr: "", ...(g ? { group: g } : {}) }])}>
+                {t("Derbäi")}
+              </Button>
+            </div>
+          }
+        >
+          <HostTable
+            rows={hosts.map((h, i) => ({ h, i, ...sshOf(h) })).filter((r) => (r.h.group ?? "") === g)}
+            hosts={hostNames}
+            nameOf={(r) => r.h.name}
+            onSsh={(row, v) => {
+              const i = hosts.map((h, k) => ({ h, k })).filter((r) => (r.h.group ?? "") === g)[row].k;
+              set(hosts.map((x, j) => (j === i ? { ...x, ...clean(v) } : x)));
+            }}
+            empty={t("Keng SSH-Hosten.")}
+            cols={[t("Numm"), t("Typ"), t("Adress"), ...(all.length > 0 ? [t("Grupp")] : [])]}
+            render={({ h, i }) => (
+              <>
+                <td>
+                  <Input aria-label={t("Numm")} value={h.name} invalid={!!err(`targets.ssh_hosts.${i}.name`)} onChange={(e) => set(hosts.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                </td>
+                <td>
+                  <Select
+                    label={t("Typ")}
+                    value={h.kind}
+                    onChange={(v) => set(hosts.map((x, j) => (j === i ? { ...x, kind: v } : x)))}
+                    options={[
+                      { value: "vps", label: "VPS" },
+                                          { value: "vm", label: "VM" },
+                      { value: "server", label: "Server" },
+                    ]}
+                  />
+                </td>
+                <td>
+                  <Input aria-label={t("Adress")} className="mono" value={h.addr} invalid={!!err(`targets.ssh_hosts.${i}.addr`)} onChange={(e) => set(hosts.map((x, j) => (j === i ? { ...x, addr: e.target.value } : x)))} />
+                  <RowErr e={err(`targets.ssh_hosts.${i}.name`) ?? err(`targets.ssh_hosts.${i}.addr`)} />
+                </td>
+                {all.length > 0 && (
+                  <td>
+                    <Select
+                      label={t("Grupp")}
+                      value={h.group ?? ""}
+                      onChange={(v) => {
+                        if (h.group && !empty.includes(h.group)) setEmpty([...empty, h.group]); // the group stays when its last host leaves
+                        set(hosts.map((x, j) => (j === i ? { ...x, group: v || undefined } : x)));
+                      }}
+                      options={[{ value: "", label: "–" }, ...all.map((x) => ({ value: x, label: x }))]}
+                    />
+                  </td>
+                )}
+                <td>
+                  <TestButton kind={h.kind} addr={h.addr} ssh={h} />
+                </td>
+                <td>
+                  <IconButton icon="trash" label={t("{x} ewechhuelen", { x: h.name || "Host" })} onClick={() => set(hosts.filter((_, j) => j !== i))} />
+                </td>
+              </>
+            )}
+          />
+        </Panel>
+      ))}
+    </>
+  );
+}
+
+/** Takes the new name when the field is left, so a half-typed name never runs into another group. */
+function GroupName({ value, onDone }: { value: string; onDone: (v: string) => void }) {
+  const [v, setV] = useState(value);
+  return (
+    <Input
+      aria-label={t("Numm vun der Grupp")}
+      value={v}
+      maxLength={40}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={() => (v.trim() ? onDone(v.trim()) : setV(value))}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+    />
   );
 }
 

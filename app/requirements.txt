@@ -1,2 +1,4 @@
 fastapi==0.128.8
 uvicorn==0.40.0
+httpx[http2]==0.28.1
+cryptography==51.0.1

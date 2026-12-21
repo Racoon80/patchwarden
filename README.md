@@ -89,6 +89,7 @@ The OIDC client secret is entered on the Settings page and stored in `data/secre
 | `rollback_keep_days` | how long rollback images and snapshots are kept |
 | `min_free_gb` | no update starts with less free space (default 50); on Unraid choose more than the share's "Minimum free space" |
 | `rematch_hours` | how often the stored software lists are matched against new CVEs (default 6) |
+| `app.public_url` | `https://…` address for a phone app: opens port `PW_APP_PORT` (8081), which knows only what the app needs. Point the reverse proxy there, never at 8080. Push: `app.apns` `{key_id, team_id, topic}` and `apns.p8` in the secrets folder |
 | `night_exclude` | container names never updated automatically (default `["patchwarden"]`) |
 | `backup_store_containers` | containers the backup itself depends on (your S3 store): never stopped for a backup |
 | `max_image_bytes`, `backup_max_bytes` | refuse images / backups above this size |

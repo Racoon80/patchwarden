@@ -33,14 +33,18 @@ def _save():
         pw.log("alerts", e)
 
 
-def add(key, text, quiet=False):
-    """key: a waiting alert with the same key is replaced. quiet = can wait until the morning (not 22:00-07:00)."""
+def add(key, text, quiet=False, title=None, short=None):
+    """key: a waiting alert with the same key is replaced. quiet = can wait until the morning (not 22:00-07:00).
+    title and short go to the phones through Apple's servers; the full text is only read inside the app."""
     with _lock:
         _load()
         _waiting[:] = [a for a in _waiting if a["key"] != key][-49:]
         _waiting.append({"key": key, "text": text, "at": pw.now(), "quiet": quiet})
         _save()
     pw.log("alert", key)
+    plain = text.replace("*", "")
+    pw.emit("alert", {"title": title or plain.split(":")[0].split("\n")[0][:80], "text": plain, "quiet": quiet,
+                      "short": short or plain.split(":", 1)[-1].strip().split("\n")[0][:150]})
 
 
 def take(now=None):
@@ -157,5 +161,7 @@ def new_cves(old_targets, targets, old_kev, kev, shown=5):
         lines.append(f"an nach {len(rows) - shown} aner")
     if pw.conf().get("web_url"):
         lines.append(f"🌐 {pw.conf()['web_url']}")
-    add("cve:" + pw.now(), "\n".join(lines), quiet=True)
+    n = len({x for h in hit.values() for x in h["names"]})
+    add("cve:" + pw.now(), "\n".join(lines), quiet=True, title="🚨 Nei Sécherheetslücken",
+        short=f"{len(hit)} Lücken op {n} Ziler" + (", gëtt schonn ausgenotzt" if any(c in kev for c in hit) else ""))
     return len(hit)

@@ -77,6 +77,11 @@ def _host(h, what, kinds=None):
         out["kind" if "vps" in kinds else "docker"] = k
     if h.get("gateway"):
         out["gateway"] = True
+    group = str(h.get("group") or "").strip()
+    if group and "vps" in (kinds or ()):   # only sorts the hosts on the settings page
+        if len(group) > 40 or not group.isprintable():
+            _bad("Gruppennumm: héchstens 40 Zeechen.")
+        out["group"] = group
     out.update(_ssh_opts(h, what))
     return out
 

@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 
 import patchwarden as pw
 
-from . import auth, data, db, mcp, settings, sshkeys
+from . import auth, data, db, mcp, mobile, settings, sshkeys
 from .i18n import LANGS, lang_of, localize, msg, tr
 
 VERSION = "2.0.0"
@@ -30,6 +30,7 @@ LEGACY_POST = {"/decide", "/scan"}
 
 app = FastAPI(title="Patchwarden", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(mcp.router)
+app.include_router(mobile.router)
 
 
 # ---------------------------------------------------------------- update now (one worker)
@@ -207,6 +208,7 @@ def housekeeping():
 async def startup():
     HUB.loop = asyncio.get_running_loop()
     pw.LISTENERS.append(_engine_event)
+    pw.LISTENERS.append(mobile.on_event)
     db.conn()
     auth.migrate_v1()
     if READONLY:
@@ -224,6 +226,9 @@ async def startup():
 @app.middleware("http")
 async def guard(request: Request, call_next):
     path = request.url.path
+    shut = await off(mobile.door, request) if mobile.outside(request) else None
+    if shut:
+        return shut
     if path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
         origin = request.headers.get("origin")
         if request.headers.get("x-patchwarden") != "1" or (
@@ -307,17 +312,27 @@ async def oidc_start(request: Request):
 
 @app.get("/api/auth/oidc/callback")
 async def oidc_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    from_app = auth.oidc_app(state)
+    if mobile.outside(request) and not from_app:   # the web page signs in inside the house only
+        return JSONResponse({"error": "unknown"}, 404)
+
+    def failed(why):
+        if from_app:
+            return mobile.back_to_app(from_app, error=why)
+        return RedirectResponse("/login?login_error=" + urllib.parse.quote(why), 302)
     if error:
-        return RedirectResponse("/login?login_error=" + urllib.parse.quote(error[:100]), 302)
+        return failed(error[:100])
     try:
         u = await off(auth.oidc_callback, request, code, state)
     except HTTPException as e:
         why = e.detail.get("error") if isinstance(e.detail, dict) else str(e.detail)
         db.audit(None, auth.client_ip(request), "login.failed", {"auth": "oidc", "why": why})
-        return RedirectResponse("/login?login_error=" + urllib.parse.quote(tr(why, lang_of(request))), 302)
+        return failed(tr(why, lang_of(request)))
     except Exception as e:
         pw.log("oidc", e)
-        return RedirectResponse("/login?login_error=" + urllib.parse.quote(tr("OIDC-Feeler, kuck de Log.", lang_of(request))), 302)
+        return failed(tr("OIDC-Feeler, kuck de Log.", lang_of(request)))
+    if from_app:
+        return await off(mobile.back_to_app, from_app, u)
     tok = auth.new_session(u["id"], request)
     resp = RedirectResponse("/", 302)
     auth.set_cookie(resp, request, tok)

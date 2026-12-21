@@ -141,6 +141,9 @@ def current_user(request):
     if os.environ.get("PW_READONLY") == "1" and os.environ.get("PW_DEV_AUTOLOGIN"):
         # local UI tests only (read-only mode): act as this user without a login
         return db.one("SELECT * FROM users WHERE username=?", (os.environ["PW_DEV_AUTOLOGIN"],))
+    from . import mobile
+    if request.headers.get("authorization", "").startswith("Bearer " + mobile.PREFIX) or mobile.outside(request):
+        return mobile.device_user(request)
     tok = request.cookies.get(COOKIE)
     if not tok:
         return None
@@ -232,13 +235,17 @@ def discovery(issuer):
 
 
 def redirect_uri(request):
+    from . import mobile
+    if mobile.outside(request):
+        return mobile.public_url() + "/api/auth/oidc/callback"
     base = ((pw.conf().get("web") or {}).get("public_url") or "").rstrip("/")
     if not base:
         base = f"{request.url.scheme}://{request.headers.get('host')}"
     return base + "/api/auth/oidc/callback"
 
 
-def oidc_start(request):
+def oidc_start(request, app=None):
+    """app = sign-in started by the iPhone app (mobile.py): {challenge, state}"""
     o = oidc_conf()
     if not o.get("enabled") or not o.get("issuer") or not o.get("client_id"):
         raise HTTPException(404, {"error": "OIDC ass net agestallt."})
@@ -247,7 +254,7 @@ def oidc_start(request):
     t = time.time()
     for k in [k for k, v in _oidc_pending.items() if v["at"] < t - 600]:
         _oidc_pending.pop(k)
-    _oidc_pending[state] = {"verifier": verifier, "nonce": nonce, "at": t}
+    _oidc_pending[state] = {"verifier": verifier, "nonce": nonce, "at": t, "app": app}
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     q = urllib.parse.urlencode({"response_type": "code", "client_id": o["client_id"],
                                 "redirect_uri": redirect_uri(request), "scope": "openid profile email groups",
@@ -263,6 +270,11 @@ def _claims_from_id_token(tok):
         return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
     except Exception:
         return {}
+
+
+def oidc_app(state):
+    """Did the app start this sign-in? Then what it sent, else None."""
+    return (_oidc_pending.get(state or "") or {}).get("app")
 
 
 def oidc_callback(request, code, state):

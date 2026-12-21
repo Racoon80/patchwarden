@@ -353,6 +353,8 @@ export interface SshHost extends NamedAddr {
   kind: string;
   /** outside access goes through this host: warn before it reboots */
   gateway?: boolean;
+  /** own heading on the settings page */
+  group?: string;
 }
 export interface UnraidHost extends NamedAddr {
   docker: "local" | "ssh";
