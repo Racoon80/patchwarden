@@ -35,6 +35,7 @@ router = APIRouter()
 PORT = int(os.environ.get("PW_APP_PORT", "8081"))
 PREFIX = "pwapp_"
 IDLE_DAYS, MAX_DAYS = 30, 90
+AGENT = re.compile(r"/api/agent/(poll|step|result/[0-9a-f]{16})")   # agents bring their own token (agents_api.py)
 NO_TOKEN = {("GET", "/api/app/login"), ("GET", "/api/auth/oidc/callback"), ("POST", "/api/app/token")}
 PUBLIC = [(m, re.compile(p)) for m, p in (
     ("GET", r"/api/(me|dashboard|items|inventory|vulns|software|eol|runs|alerts|events)"),
@@ -60,7 +61,7 @@ def door(request):
     if not outside(request):
         return None
     call = (request.method, request.url.path)
-    if call in NO_TOKEN:
+    if call in NO_TOKEN or call[0] == "POST" and AGENT.fullmatch(call[1]):
         return None
     if not any(call[0] == m and p.fullmatch(call[1]) for m, p in PUBLIC):
         return JSONResponse({"error": "unknown"}, 404)

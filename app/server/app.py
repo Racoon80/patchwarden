@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 
 import patchwarden as pw
 
-from . import auth, data, db, mcp, mobile, settings, sshkeys
+from . import agents_api, auth, data, db, mcp, mobile, settings, sshkeys
 from .i18n import LANGS, lang_of, localize, msg, tr
 
 VERSION = "2.0.0"
@@ -31,6 +31,7 @@ LEGACY_POST = {"/decide", "/scan"}
 app = FastAPI(title="Patchwarden", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(mcp.router)
 app.include_router(mobile.router)
+app.include_router(agents_api.router)
 
 
 # ---------------------------------------------------------------- update now (one worker)
@@ -235,7 +236,7 @@ async def guard(request: Request, call_next):
                 origin and urllib.parse.urlparse(origin).netloc != request.headers.get("host")):
             return JSONResponse({"error": "forbidden"}, 403)
         try:
-            if int(request.headers.get("content-length") or 0) > 1_000_000:
+            if int(request.headers.get("content-length") or 0) > 1_000_000 and not path.startswith("/api/agent/result/"):
                 return JSONResponse({"error": "Ze grouss."}, 413)
         except ValueError:
             return JSONResponse({"error": "Ongëlteg Ufro."}, 400)

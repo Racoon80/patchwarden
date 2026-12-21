@@ -103,7 +103,10 @@ def update_os(addr):
 
 
 def run(item, dry, night_rec):
+    import agents
     import pkgnight
+    if agents.is_agent(item["host"]):
+        return agents.update(item, dry)
     c = _c()
     host = item["host"]
     addr = addr_of(host)
@@ -166,34 +169,33 @@ def reboot_self(rec):
     pkgnight.reboot(addr_of(info["host"]))
 
 
+def after_reboot(info, myself):
+    """Result of a reboot that this process ordered before it went down with the host (info = night_rec["reboot_self"]).
+    myself = the container that asks: it need not be listed as back."""
+    before = {**info["before"], "docker": set(info["before"]["docker"]) - {myself}, "vms": set(info["before"]["vms"])}
+    addr = addr_of(info["host"])
+    base = {"num": info["num"], "name": info["name"], "mode": "unraid"}
+    try:
+        rebooted = state(addr)["boot"] != before["boot"]
+    except Exception:
+        rebooted = False
+    if not rebooted:   # container restart without a reboot (e.g. a redeploy)
+        return {**base, "result": "broken", "error": "Neistart ass net geschitt", "why": "Update ass um Stick, Neistart mat der Hand"}
+    probs, _ = settle(addr, before, info.get("want"), 1800)
+    if probs:
+        return {**base, "result": "broken", "error": "; ".join(probs),
+                "why": f"al Versioun läit op /boot/previous, Backup {info.get('backup')}"}
+    return {**base, "result": "done", "why": f"{before['version']} → {info.get('want')}, {len(before['docker'])} Container + "
+                                             f"{len(before['vms'])} VMs erëm do"}
+
+
 def verify_pending():
     """Run once when the container starts. Checks a scan host reboot that patchwarden started itself."""
     info = pw.jload(PENDING, None)
     if not info:
         return
     pw.log("verify after reboot", info["name"])
-    before = {**info["before"], "docker": set(info["before"]["docker"]), "vms": set(info["before"]["vms"])}
-    addr = addr_of(info["host"])
-    if before["docker"]:
-        before["docker"].discard("patchwarden")  # it is the one asking
-    try:
-        st = state(addr)
-        rebooted = st["boot"] != before["boot"]
-    except Exception:
-        rebooted = False
-    if not rebooted:
-        # container restart without a reboot (e.g. a redeploy): the reboot did not happen
-        res = {"num": info["num"], "name": info["name"], "mode": "unraid", "result": "broken",
-               "error": "Neistart ass net geschitt", "why": "Update ass um Stick, Neistart mat der Hand"}
-    else:
-        probs, _ = settle(addr, before, info.get("want"), 1800)
-        if probs:
-            res = {"num": info["num"], "name": info["name"], "mode": "unraid", "result": "broken",
-                   "error": "; ".join(probs), "why": f"al Versioun läit op /boot/previous, Backup {info.get('backup')}"}
-        else:
-            res = {"num": info["num"], "name": info["name"], "mode": "unraid", "result": "done",
-                   "why": f"{before['version']} → {info.get('want')}, {len(before['docker'])} Container + "
-                          f"{len(before['vms'])} VMs erëm do"}
+    res = after_reboot(info, "patchwarden")
     with pw.DB:
         db = pw.jload("items.json", {"items": {}})
         it = db["items"].get(info["item"])

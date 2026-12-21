@@ -5,6 +5,7 @@ import type {
   ActBody,
   HostKey,
   HostKeyScan,
+  AgentList,
   EolRow,
   McpToken,
   SshKey,
@@ -59,6 +60,7 @@ export const keys = {
   audit: (q: string) => ["audit", q] as const,
   system: ["system"] as const,
   mcpTokens: ["mcp-tokens"] as const,
+  agents: ["agents"] as const,
   sshKeys: ["ssh-keys"] as const,
   hostKeys: ["ssh-hostkeys"] as const,
 };
@@ -188,6 +190,21 @@ export const useNewApiToken = () => {
   return useMutation({
     mutationFn: () => api.post<{ token: string }>("/settings/api-token"),
     onSuccess: () => void qc.invalidateQueries({ queryKey: keys.settings }),
+  });
+};
+export const useAgents = () => useQuery({ queryKey: keys.agents, queryFn: () => api.get<AgentList>("/settings/agents"), refetchInterval: 10_000 });
+export const useNewAgent = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api.post<{ file: string; script: string }>("/settings/agents", { name }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.agents }),
+  });
+};
+export const useDeleteAgent = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api.del<{ ok: boolean }>(`/settings/agents/${encodeURIComponent(name)}`),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.agents }),
   });
 };
 export const useMcpTokens = () => useQuery({ queryKey: keys.mcpTokens, queryFn: () => api.get<McpToken[]>("/settings/mcp-tokens") });

@@ -103,11 +103,20 @@ def check_host(addr):
     return None
 
 
+def host_problem(name):
+    """check_host by name, through the agent when the host has one."""
+    import agents
+    if agents.is_agent(name):
+        bad = agents.disk(name)
+        return str(bad)[:200] if bad else None
+    return check_host(next(u["addr"] for u in pw.conf().get("unraid") or [] if u["name"] == name))
+
+
 def watch_disk():
     """Every half hour: one alert when a place gets a problem, one when it is gone."""
     places = {"Patchwarden": check_data}
     for u in pw.conf().get("unraid") or []:
-        places[u["name"]] = lambda a=u["addr"]: check_host(a)
+        places[u["name"]] = lambda n=u["name"]: host_problem(n)
     for name in [n for n in DISK if n not in places]:
         DISK.pop(name)
     for name, fn in places.items():

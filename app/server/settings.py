@@ -189,7 +189,7 @@ def put(body):
         if "ssh_hosts" in t:
             new["ssh_hosts"] = [_host(h, "SSH-Host", ["vps", "vm", "server"]) for h in t["ssh_hosts"]]
         if "unraid" in t:
-            new["unraid"] = [_host(h, "Unraid", ["local", "ssh"]) for h in t["unraid"]]
+            new["unraid"] = [_host(h, "Unraid", ["local", "ssh", "agent"]) for h in t["unraid"]]
         if "libvirt" in t:
             lv = t["libvirt"] or {}
             if not isinstance(lv.get("map", {}), dict) or not isinstance(lv.get("note", {}), dict):

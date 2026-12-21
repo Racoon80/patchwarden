@@ -242,6 +242,12 @@ export interface CveRow {
   count: number;
 }
 
+/** Agents: hosts that call Patchwarden themselves (GET /api/settings/agents). server = null: no outside address set. */
+export interface AgentList {
+  server: string | null;
+  agents: { name: string; created: IsoLocal; last_seen: IsoLocal | null; version: string | null; online: boolean }[];
+}
+
 /** An AI that may connect to /mcp (GET /api/settings/mcp-tokens); the token itself is shown once. */
 export interface McpToken {
   id: number;
@@ -357,7 +363,7 @@ export interface SshHost extends NamedAddr {
   group?: string;
 }
 export interface UnraidHost extends NamedAddr {
-  docker: "local" | "ssh";
+  docker: "local" | "ssh" | "agent";
 }
 export interface LibvirtSettings extends SshOpts {
   host: string;

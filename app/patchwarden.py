@@ -586,6 +586,10 @@ def collect():
             skipped.append({"id": "collector", "why": str(e)[:200]})
     for u in c.get("unraid", []):
         try:
+            if u.get("docker") == "agent":
+                import agents
+                targets += agents.collect(u["name"])
+                continue
             targets.append(collect_unraid(u["name"], u["addr"]))
             if u.get("docker") == "local":
                 targets += collect_docker_local(u["name"])
@@ -934,6 +938,12 @@ def refresh(ids):
             return []
     for u in c.get("unraid", []):
         name, addr = u["name"], u["addr"]
+        if u.get("docker") == "agent":
+            if any(i == f"unraid:{name}" or i.startswith(f"docker:{name}:") for i in ids):
+                import agents
+                fresh += [t for t in tried(lambda: agents.collect(name)) if t["id"] in ids or t["kind"] == "docker"
+                          and t["image_id"] != (old.get(t["id"]) or {}).get("image_id")]
+            continue
         if f"unraid:{name}" in ids:
             fresh += tried(lambda: [collect_unraid(name, addr)])
         if any(i.startswith(f"docker:{name}:") for i in ids):
@@ -1128,6 +1138,9 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "serve"
     if cmd == "serve":
         serve()
+    elif cmd == "agent":
+        import agent
+        agent.main()
     elif cmd == "collect":
         t, s = collect()
         jsave("inventory.json", {"at": now(), "targets": [{k: v for k, v in x.items() if not k.startswith("_")}

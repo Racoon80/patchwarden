@@ -159,6 +159,17 @@ Changes are refused (409) in `PW_READONLY` test mode.
 `GET /api/system` → `{"version":"2.0.0","python":"3.13","trivy":"0.77.0","trivy_db":"…","data_bytes":n,"inventory_bytes":n,"uptime_s":n,
  "threads":{"scheduler":true,"runner":true},"log":["2026-12-17 23:10:00 scan …", …last 300 lines]}`
 
+## Agents (hosts without SSH)
+An Unraid host can call Patchwarden itself. Settings → Targets → Agents: name the host, download `patchwarden-agent-<name>.sh`,
+run it there as root (`… uninstall` removes it). Needs `app.public_url`; the agent uses that address only.
+- `GET|POST /api/settings/agents`, `DELETE /api/settings/agents/{name}` (admin). `POST {"name"}` → `{file, script}` with a new
+  token, shown once; an older installation of that name stops working.
+- Agent side (own token): `POST /api/agent/poll` (long poll) → `{job, sig}`, `/api/agent/step`, `/api/agent/result/{id}` (gzip).
+- Jobs are signed (Ed25519), meant for one host, valid 10 minutes, and accepted once. Verbs: `collect`, `sbom`, `preflight`,
+  `update`, `dry`, `disk` (`app/agent.py`); there is no way to send a command. Backups stay on the host
+  (`appdata/patchwarden-agent/backups`, last 3 per container).
+- At the first contact the host's `unraid` entry changes to docker `agent`; its images are then checked for CVEs too.
+
 ## MCP server for an AI (`POST /mcp`)
 Streamable HTTP, stateless, JSON answers. `Authorization: Bearer <token>`; one token per AI, made by an admin on
 Settings → API (`GET|POST /api/settings/mcp-tokens`, `DELETE /api/settings/mcp-tokens/{id}`), stored as a hash.

@@ -388,6 +388,10 @@ export function mockApi(): Plugin {
     return { token: "pwt_" + Array.from({ length: 40 }, () => "abcdefghijkmnpqrstuvwxyz23456789"[Math.floor(Math.random() * 32)]).join("") };
   });
   const mcp: { id: number; name: string; created: string; last_used: string | null }[] = [{ id: 1, name: "Claude", created: "2026-12-20T10:00:00", last_used: "2026-12-21T08:00:00" }];
+  on("GET", "/settings/agents", (req) => {
+    need(req, "admin");
+    return { server: "https://pw.example.org", agents: [{ name: "nas2", created: "2026-12-20T10:00:00", last_seen: "2026-12-21T08:00:00", version: "1", online: true }] };
+  });
   on("GET", "/settings/mcp-tokens", (req) => {
     need(req, "admin");
     return mcp;

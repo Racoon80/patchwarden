@@ -242,6 +242,9 @@ def healthy(addr, name, was_running, stable):
 
 def preflight(item):
     """Read-only checks before an item is touched. Raises Refused for items that are not for the robot."""
+    import agents
+    if agents.is_agent(item["host"]):
+        return agents.preflight(item)
     addr = host_addr(item["host"])
     name = item["name"]
     info = inspect(addr, name)
@@ -324,6 +327,9 @@ def run_aio(addr, res):
 
 def run_item(item, dry=False):
     """Returns a result dict. Raises Refused for items that are not for the robot."""
+    import agents
+    if agents.is_agent(item["host"]):
+        return agents.update(item, dry)
     addr, name, info, ref, mode = preflight(item)
     res = {"num": item["num"], "name": name, "mode": mode, "image": ref, "old_image": info["Image"]}
     if mode == "aio":
@@ -466,7 +472,7 @@ def night(dry=False, only=None, ids=None, origin="night"):
                 rec["skipped"].append({"num": item["num"], "name": item["name"], "why": "Zäitfënster eriwwer"})
                 continue
             try:
-                bad = alerts.check_host(host_addr(item["host"])) if item["kind"] in ("docker", "unraid") and not dry else None
+                bad = alerts.host_problem(item["host"]) if item["kind"] in ("docker", "unraid") and not dry else None
                 if bad:
                     raise Refused(f"Keng Plaz op {item['host']}: {bad}")
                 if item["kind"] == "docker":

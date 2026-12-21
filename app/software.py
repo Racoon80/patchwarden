@@ -91,6 +91,9 @@ def key_of(t):
 def _make(t, max_size):
     fmt = ["--format", "cyclonedx", "--skip-db-update"]
     if t["kind"] == "docker":
+        import agents
+        if agents.is_agent(t["host"]):
+            return agents.sbom(t["host"], t["image_id"])
         if t.get("size", 0) > max_size:
             raise RuntimeError(f"Image ze grouss fir de Scan ({t['size'] // 2**30} GB)")
         return pw.trivy(["image", "--image-src", "docker", "--timeout", "30m"] + fmt + [t["image_id"]], 2400)

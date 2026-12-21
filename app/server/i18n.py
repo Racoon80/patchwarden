@@ -277,6 +277,16 @@ T = {
                                   "en": "That name already exists."},
     "Gruppennumm: héchstens 40 Zeechen.": {"de": "Gruppenname: höchstens 40 Zeichen.", "fr": "Nom du groupe : 40 caractères au plus.",
                                           "en": "Group name: at most 40 characters."},
+    "Fir Agenten muss d'Adress vu baussen (app.public_url) agestallt sinn.": {
+        "de": "Für Agenten muss die Adresse von außen (app.public_url) eingestellt sein.",
+        "fr": "Pour les agents, l'adresse extérieure (app.public_url) doit être réglée.",
+        "en": "Agents need the address from outside (app.public_url)."},
+    "Numm vum Host: Buschtawen, Zifferen, Punkt a Strécher.": {
+        "de": "Name des Hosts: Buchstaben, Ziffern, Punkt und Striche.", "fr": "Nom de l'hôte : lettres, chiffres, point et tirets.",
+        "en": "Host name: letters, digits, dot and dashes."},
+    "Op dësem Host leeft de Patchwarden selwer, do brauch et keen Agent.": {
+        "de": "Auf diesem Host läuft Patchwarden selbst, da braucht es keinen Agenten.",
+        "fr": "Patchwarden tourne lui-même sur cet hôte, pas besoin d'agent.", "en": "Patchwarden itself runs on this host, it needs no agent."},
     # field names used in the messages above
     "Scan": {"de": "Scan", "fr": "Scan", "en": "Scan"},
     "Nuecht-Laf": {"de": "Nachtlauf", "fr": "Exécution nocturne", "en": "Night run"},
@@ -406,6 +416,11 @@ PHRASES = {
     "Nei Versiounen androen": ("Neue Versionen eintragen", "Enregistrement des nouvelles versions",
                                "Recording the new versions"),
     "Software-Lëscht feelt": ("Softwareliste fehlt", "liste de logiciels manquante", "software list is missing"),
+    "ass net verbonnen": ("ist nicht verbunden", "n'est pas connecté", "is not connected"),
+    "huet net geäntwert": ("hat nicht geantwortet", "n'a pas répondu", "did not answer"),
+    "den Agent aktualiséiert een, andeems een en nei installéiert": (
+        "den Agenten aktualisiert man, indem man ihn neu installiert", "l'agent se met à jour en le réinstallant",
+        "the agent is updated by installing it again"),
     "Späicherplaz": ("Speicherplatz", "Espace disque", "Disk space"),
     "Keng Plaz": ("Kein Speicherplatz", "Pas d'espace disque", "No disk space"),
     "Keng Plaz op": ("Kein Speicherplatz auf", "Pas d'espace disque sur", "No disk space on"),

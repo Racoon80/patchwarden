@@ -8,6 +8,7 @@ import { PageHeader } from "../components/Layout";
 import { Alert, Badge, Button, CopyButton, ErrorBox, Field, IconButton, Input, Loading, Select, Switch, Tabs, TagInput } from "../components/ui";
 import { Confirm, Modal } from "../components/Overlay";
 import { useToast } from "../components/Toasts";
+import { AgentsPanel } from "./SettingsAgents";
 import { McpPanel } from "./SettingsMcp";
 import { ROLE } from "../lib/labels";
 import { t, tk } from "../i18n";
@@ -257,6 +258,7 @@ export default function SettingsPage() {
         )}
 
         {tab === "targets" && <TargetsTab draft={draft} upd={upd} err={err} />}
+        {tab === "targets" && <AgentsPanel />}
         {tab === "ssh" && <SshTab />}
 
         {tab === "api" && <ApiTab draft={draft} upd={upd} />}
@@ -462,11 +464,12 @@ function TargetsTab({ draft, upd, err }: { draft: Settings; upd: Upd; err: Err }
                   options={[
                     { value: "local", label: t("lokal (Socket)") },
                     { value: "ssh", label: t("iwwer SSH") },
+                    { value: "agent", label: t("iwwer Agent") },
                   ]}
                 />
               </td>
               <td>
-                <TestButton kind="unraid" addr={h.addr} ssh={h} />
+                {h.docker !== "agent" && <TestButton kind="unraid" addr={h.addr} ssh={h} />}
               </td>
               <td>
                 <IconButton icon="trash" label={t("{x} ewechhuelen", { x: h.name || "Unraid" })} onClick={() => set({ unraid: tg.unraid.filter((_, j) => j !== i) })} />
