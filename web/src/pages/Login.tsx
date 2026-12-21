@@ -112,7 +112,7 @@ export function LoginPage() {
               </div>
             )}
             {/* plain link: the server redirects to the IdP */}
-            <a className="btn lg block oidc-btn" href="/api/auth/oidc/start">
+            <a className="btn lg block oidc-btn" href={location.pathname === "/app-connect" ? `/api/app/login${location.search}&via=oidc` : "/api/auth/oidc/start"}>
               <Icon name="key" />
               {!oidc.label || oidc.label === "Mat Authentik aloggen" ? t("Mat Authentik aloggen") : oidc.label}
             </a>

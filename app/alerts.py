@@ -108,7 +108,7 @@ def host_problem(name):
     import agents
     if agents.is_agent(name):
         bad = agents.disk(name)
-        return str(bad)[:200] if bad else None
+        return agents._text(bad, 200) if bad else None
     return check_host(next(u["addr"] for u in pw.conf().get("unraid") or [] if u["name"] == name))
 
 

@@ -1,6 +1,7 @@
 """Patchwarden v2 web server: JSON API for the React page (/api/*), live events (SSE), the old Hermes API
 (Bearer token, unchanged paths) and the built page itself (web/dist, copied to /app/www in the image)."""
 import asyncio
+import collections
 import json
 import os
 import re
@@ -16,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 
 import patchwarden as pw
 
-from . import agents_api, auth, data, db, mcp, mobile, settings, sshkeys
+from . import agents_api, auth, data, db, limits, mcp, mobile, settings, sshkeys
 from .i18n import LANGS, lang_of, localize, msg, tr
 
 VERSION = "2.0.0"
@@ -29,6 +30,7 @@ LEGACY_GET = {"/health", "/report", "/list", "/detail", "/status", "/items", "/q
 LEGACY_POST = {"/decide", "/scan"}
 
 app = FastAPI(title="Patchwarden", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(limits.BodyLimit)
 app.include_router(mcp.router)
 app.include_router(mobile.router)
 app.include_router(agents_api.router)
@@ -226,7 +228,7 @@ async def startup():
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
-    path = request.url.path
+    path = request.scope["path"]   # not request.url: that is built from the Host header
     shut = await off(mobile.door, request) if mobile.outside(request) else None
     if shut:
         return shut
@@ -245,6 +247,9 @@ async def guard(request: Request, call_next):
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["X-Frame-Options"] = "DENY"
+    if mobile.outside(request):
+        resp.headers["Strict-Transport-Security"] = "max-age=31536000"
+        resp.headers["X-Robots-Tag"] = "noindex, nofollow"
     if path.startswith("/api/") and "cache-control" not in resp.headers:
         resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -284,9 +289,9 @@ def off(fn, *a, **k):
 # ---------------------------------------------------------------- auth routes
 
 @app.get("/api/auth/config")
-async def auth_config():
+async def auth_config(request: Request):
     o = pw.conf().get("oidc") or {}
-    return {"local": True, "oidc": {"enabled": bool(o.get("enabled") and o.get("issuer") and o.get("client_id")),
+    return {"local": not mobile.outside(request), "oidc": {"enabled": bool(o.get("enabled") and o.get("issuer") and o.get("client_id")),
                                     "label": o.get("label") or "Mat Authentik aloggen"}}  # the page translates the default
 
 
@@ -307,27 +312,51 @@ async def login(request: Request):
 
 @app.get("/api/auth/oidc/start")
 async def oidc_start(request: Request):
-    url = await off(auth.oidc_start, request)
-    return RedirectResponse(url, 302)
+    url, cookie = await auth.idp(auth.oidc_start, request)
+    resp = RedirectResponse(url, 302)
+    auth.set_state(resp, request, cookie)
+    return resp
+
+
+_failures = collections.deque(maxlen=30)
+
+
+def _few_failures():
+    """At most 30 failed sign-ins per 10 minutes go into the audit log: it is kept for a year."""
+    now = time.monotonic()
+    if len(_failures) == 30 and now - _failures[0] < 600:
+        return False
+    _failures.append(now)
+    return True
 
 
 @app.get("/api/auth/oidc/callback")
 async def oidc_callback(request: Request, code: str = "", state: str = "", error: str = ""):
-    from_app = auth.oidc_app(state)
-    if mobile.outside(request) and not from_app:   # the web page signs in inside the house only
-        return JSONResponse({"error": "unknown"}, 404)
+    resp = await _callback(request, code, state, error)
+    if state and len(state) <= 200:   # one answer per sign-in
+        auth.clear_state(resp, request, state)
+    return resp
+
+
+async def _callback(request, code, state, error):
+    started = auth.pending(request, state)
+    if not started:   # nobody in this browser asked for it: no log line and no audit row for strangers
+        return RedirectResponse("/login?login_error=" + urllib.parse.quote(
+            tr("Login ofgelaf. Probéier nach eng Kéier.", lang_of(request))), 302)
+    from_app = started["app"]
 
     def failed(why):
         if from_app:
             return mobile.back_to_app(from_app, error=why)
         return RedirectResponse("/login?login_error=" + urllib.parse.quote(why), 302)
     if error:
-        return failed(error[:100])
+        return failed(tr("OIDC-Feeler, kuck de Log.", lang_of(request)))
     try:
-        u = await off(auth.oidc_callback, request, code, state)
+        u = await auth.idp(auth.oidc_callback, request, code, started)
     except HTTPException as e:
         why = e.detail.get("error") if isinstance(e.detail, dict) else str(e.detail)
-        db.audit(None, auth.client_ip(request), "login.failed", {"auth": "oidc", "why": why})
+        if _few_failures():
+            db.audit(None, auth.client_ip(request), "login.failed", {"auth": "oidc", "why": why})
         return failed(tr(why, lang_of(request)))
     except Exception as e:
         pw.log("oidc", e)
@@ -373,6 +402,7 @@ async def me_password(request: Request, u=Depends(viewer)):
     if prob:
         raise HTTPException(400, {"error": prob})
     db.x("UPDATE users SET pw_hash=? WHERE id=?", (auth.hash_password(b["new"]), u["id"]))
+    mobile.forget_phones(u["id"])
     # every other session of this user ends
     cur = request.cookies.get(auth.COOKIE, "")
     import hashlib
@@ -396,6 +426,7 @@ async def totp_confirm(request: Request, u=Depends(viewer)):
     if not u["totp_pending"] or not auth.totp_ok(u["totp_pending"], b.get("code")):
         raise HTTPException(400, {"error": "De Code stëmmt net."})
     db.x("UPDATE users SET totp_secret=totp_pending, totp_pending=NULL WHERE id=?", (u["id"],))
+    mobile.forget_phones(u["id"])
     db.audit(u["username"], auth.client_ip(request), "totp.enabled")
     return {"ok": True}
 
@@ -407,6 +438,7 @@ async def totp_disable(request: Request, u=Depends(viewer)):
     if not auth.check_password(u["pw_hash"], str(b.get("password", ""))):
         raise HTTPException(400, {"error": "Passwuert falsch."})
     db.x("UPDATE users SET totp_secret=NULL, totp_pending=NULL WHERE id=?", (u["id"],))
+    mobile.forget_phones(u["id"])
     db.audit(u["username"], auth.client_ip(request), "totp.disabled")
     return {"ok": True}
 
@@ -430,7 +462,8 @@ async def items(request: Request, status: str = "", u=Depends(viewer)):
 
 @app.get("/api/items/{item_id}")
 async def item(request: Request, item_id: str, u=Depends(viewer)):
-    await off(pw.recheck_manual, {item_id})  # opening an update shows the buttons as soon as the robot can do it
+    if auth.ROLES[u["role"]] >= auth.ROLES["approver"]:
+        await off(pw.recheck_manual, {item_id})  # opening an update shows the buttons as soon as the robot can do it
     r = await off(data.item_detail, item_id)
     if not r:
         raise HTTPException(404, {"error": "Dësen Update gëtt et net méi."})
@@ -738,6 +771,8 @@ async def user_edit(uid: int, request: Request, u=Depends(admin)):
         log["password"] = "reset"
     if sets:
         db.x(f"UPDATE users SET {', '.join(sets)} WHERE id=?", (*args, uid))
+        if "password" in log:
+            mobile.forget_phones(uid)
     if b.get("disabled") or "password" in b:
         db.x("DELETE FROM sessions WHERE user_id=?", (uid,))
     db.audit(u["username"], auth.client_ip(request), "user.edit", {"username": t["username"], **log})
@@ -764,6 +799,7 @@ async def user_reset_totp(uid: int, request: Request, u=Depends(admin)):
     if not t:
         raise HTTPException(404, {"error": "Onbekannte Benotzer."})
     db.x("UPDATE users SET totp_secret=NULL, totp_pending=NULL WHERE id=?", (uid,))
+    mobile.forget_phones(uid)
     db.audit(u["username"], auth.client_ip(request), "user.totp.reset", {"username": t["username"]})
     return {"ok": True}
 

@@ -116,16 +116,16 @@ def _tar_paths(addr, paths, excludes=()):
     ex = " ".join(f"--exclude={shlex.quote(e)}" for e in excludes)
     q = " ".join(shlex.quote(p) for p in paths)
     # existing paths only; --ignore-failed-read: a socket or a file that vanishes must not kill the backup
-    cmd = (f"P=''; for p in {q}; do [ -e \"$p\" ] && P=\"$P $p\"; done; "
-           f"[ -n \"$P\" ] || {{ echo 'keng Pfade' >&2; exit 3; }}; "
-           f"tar --ignore-failed-read --warning=no-file-changed --warning=no-file-removed {ex} -cf - $P; "
+    cmd = (f"set --; for p in {q}; do [ -e \"$p\" ] && set -- \"$@\" \"$p\"; done; "   # stays quoted: names come from labels
+           f"[ $# -gt 0 ] || {{ echo 'keng Pfade' >&2; exit 3; }}; "
+           f"tar --ignore-failed-read --warning=no-file-changed --warning=no-file-removed {ex} -cf - -- \"$@\"; "
            f"r=$?; [ $r -le 1 ] && exit 0 || exit $r")
     return pw.ssh_args(addr, cmd)
 
 
 def _size(addr, paths):
     q = " ".join(shlex.quote(p) for p in paths)
-    out = pw.ssh(addr, f"du -scb {q} 2>/dev/null | tail -1", 1800)
+    out = pw.ssh(addr, f"du -scb -- {q} 2>/dev/null | tail -1", 1800)
     return int(out.split()[0]) if out.strip() else 0
 
 
@@ -135,8 +135,10 @@ def backup_docker(t, prefix):
     labels = info["Config"].get("Labels") or {}
     paths = sorted({m["Source"] for m in info.get("Mounts", []) if m["Type"] == "bind" and APPDATA.match(m["Source"])})
     wd = labels.get("com.docker.compose.project.working_dir")
+    import night
+    if wd and (night.mode_of(info)[0] != "compose" or night.labels_from_image(addr, info)):
+        wd = None   # the image says so, not the admin: it could name any folder of the host
     if wd:
-        import night
         old, new = night.MOVED_COMPOSE
         if wd.startswith(old) and "yes" not in pw.ssh(addr, f"[ -d {shlex.quote(wd)} ] && echo yes || true"):
             wd = new + wd[len(old):]

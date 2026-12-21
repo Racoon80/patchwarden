@@ -154,25 +154,28 @@ def call(host, verb, args=None, timeout=120, silence=300):
         return a.get("result")
     if a.get("refused"):
         import night
-        raise night.Refused(str(a.get("error"))[:300])
-    raise AgentError(f"Agent {host}: {str(a.get('error'))[:300]}")
+        raise night.Refused(_text(a.get("error")))
+    raise AgentError(f"Agent {host}: {_text(a.get('error'))}")
 
 
-def next_job(name, wait=25):
-    """What the agent `name` should do now: (payload, signature), or None after `wait` seconds."""
-    end = time.monotonic() + wait
+def next_job(name):
+    """What the agent `name` should do now: (payload, signature), or None. Does not wait."""
     with _cond:
-        while True:
-            job = next((j for j in _jobs.values() if j["agent"] == name and not j["sent"]), None)
-            if job:
-                job["sent"] = True
-                break
-            left = end - time.monotonic()
-            if left <= 0:
-                return None
-            _cond.wait(left)
+        job = next((j for j in _jobs.values() if j["agent"] == name and not j["sent"]), None)
+        if not job:
+            return None
+        job["sent"] = True
     raw = json.dumps(job["data"], sort_keys=True).encode()
     return base64.b64encode(raw).decode(), base64.b64encode(_key().sign(raw)).decode()
+
+
+def expects(name, jid):
+    """(most bytes gzipped, most bytes unpacked) of the answer somebody waits for, or None."""
+    with _cond:
+        job = _jobs.get(jid)
+    if not job or job["agent"] != name or not job["sent"] or job["answer"] is not None:
+        return None
+    return {"sbom": (20 * 2**20, 150 * 2**20), "collect": (2 * 2**20, 10 * 2**20)}.get(job["data"].get("verb"), (2**16, 2**18))
 
 
 def answer(name, jid, body):
@@ -190,12 +193,13 @@ def step(name, jid, text):
     with _cond:
         job = _jobs.get(jid)
         ok = bool(job and job["agent"] == name)
-    if ok and text:
-        pw.step(text)
+        show = ok and job["data"].get("verb") == "update"   # only its own update may write into the progress line
+    if show and text:
+        pw.step(_text(text, 120))
     return ok
 
 
-def unpack(blob, limit=400 * 2**20):
+def unpack(blob, limit):
     """A result comes gzipped; the limit counts what it unpacks to."""
     import io
     with gzip.GzipFile(fileobj=io.BytesIO(blob)) as f:
@@ -210,26 +214,68 @@ def unpack(blob, limit=400 * 2**20):
 
 # ---------------------------------------------------------------- what the engine asks for
 
+def _text(v, most=300):
+    """Text of an agent on its way into files, the page, chat messages and an AI: one line, bounded."""
+    return " ".join("".join(c if c.isprintable() else " " for c in str(v if v is not None else "")).split())[:most]
+
+
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./:@-]{0,300}")
+VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]{0,30}")
+
+
+def _container(host, c):
+    """One container as the engine expects it, every field checked; None when it makes no sense."""
+    if not isinstance(c, dict):
+        return None
+    name, img, iid = c.get("name"), c.get("image"), c.get("image_id")
+    if not (isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name)
+            and isinstance(img, str) and IMAGE.fullmatch(img) and isinstance(iid, str) and DIGEST.fullmatch(iid)):
+        return None
+    strings = lambda v: [x for x in v if isinstance(x, str) and len(x) < 1000][:200] if isinstance(v, list) else []  # noqa: E731
+    project = c.get("compose_project")
+    size = c.get("size")
+    return {"id": f"docker:{host}:{name}", "kind": "docker", "host": host, "name": name, "image": img, "image_id": iid,
+            "state": _text(c.get("state"), 20), "size": size if type(size) is int and 0 <= size < 2**50 else 0,
+            "created": _text(c.get("created"), 40),
+            "compose_project": _text(project, 100) if isinstance(project, str) and project else None,
+            "local_digests": [d for d in strings(c.get("local_digests")) if DIGEST.fullmatch(d)],
+            "locally_built": bool(c.get("locally_built")), "_env": strings(c.get("_env"))}
+
+
 def collect(host):
     """The Unraid host and its containers, as the local collector would return them. Names and hosts are set here:
-    an agent can only speak about its own host."""
+    an agent can only speak about its own host, and every field is checked."""
     r = call(host, "collect", timeout=300)
+    if not isinstance(r, dict) or not isinstance(r.get("unraid"), dict) or not isinstance(r.get("docker"), list):
+        raise AgentError("Agent: onverständlech Äntwert")
     u = r["unraid"]
+    ver = lambda v: v if isinstance(v, str) and VERSION.fullmatch(v) else None  # noqa: E731
+    log = u.get("changelog")
     out = [{"id": f"unraid:{host}", "kind": "unraid", "host": host, "name": f"Unraid OS ({host})",
-            "version": str(u.get("version") or "?")[:40], "latest": u.get("latest"), "update_available": bool(u.get("update_available")),
-            "changelog": u.get("changelog")}]
-    for c in r["docker"]:
-        name = str(c.get("name") or "")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name) or not re.fullmatch(r"sha256:[0-9a-f]{64}", str(c.get("image_id"))):
-            continue
-        t = {k: c.get(k) for k in ("image", "image_id", "state", "size", "created", "compose_project", "local_digests",
-                                   "locally_built", "_env")}
-        out.append({**t, "id": f"docker:{host}:{name}", "kind": "docker", "host": host, "name": name, "image": str(t["image"])})
-    return out
+            "version": ver(u.get("version")) or "?", "latest": ver(u.get("latest")),
+            "update_available": bool(u.get("update_available")) and bool(ver(u.get("latest"))),
+            "changelog": log if isinstance(log, str) and re.fullmatch(r"https://[A-Za-z0-9./_#?=&%-]{1,280}", log) else None}]
+    return out + [t for t in (_container(host, c) for c in r["docker"][:300]) if t]
+
+
+_spent = {}   # agent -> [end of its time in this scan, lists left]
+
+
+def new_scan():
+    _spent.clear()
+
+
+def budget(host, minutes=20, lists=40):
+    """A slow or hostile agent must not hold a scan (and with it the updates) for hours: the rest comes next time."""
+    s = _spent.setdefault(host, [time.monotonic() + minutes * 60, lists])
+    s[1] -= 1
+    if s[1] < 0 or time.monotonic() > s[0]:
+        raise AgentError(f"Agent {host}: de Rescht beim nächste Scan")
 
 
 def sbom(host, image_id):
-    return call(host, "sbom", {"image": image_id}, timeout=2700)
+    return call(host, "sbom", {"image": image_id}, timeout=900)
 
 
 def _item(i):
@@ -243,9 +289,14 @@ def preflight(item):
 def update(item, dry=False):
     r = call(item["host"], "dry" if dry else "update", _item(item), timeout=3 * 3600,
              silence=4500 if item["kind"] == "unraid" else 600)
-    if not isinstance(r, dict) or r.get("result") not in ("done", "failed", "unchanged", "rolledback", "broken", "dry-run"):
+    words = ("dry-run",) if dry else ("done", "failed", "unchanged", "rolledback", "broken")
+    if not isinstance(r, dict) or r.get("result") not in words:
         raise AgentError("Agent: onverständlech Äntwert")
-    return {**r, "num": item["num"], "name": item["name"]}
+    out = {k: _text(r[k]) for k in ("mode", "why", "error", "backup", "rollback_tag", "image", "old_image", "new_image", "from",
+                                    "to") if r.get(k)}
+    if isinstance(r.get("dependents"), list):
+        out["dependents"] = [_text(x, 100) for x in r["dependents"][:20]]
+    return {**out, "result": r["result"], "num": item["num"], "name": item["name"]}
 
 
 def disk(host):

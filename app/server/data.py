@@ -316,9 +316,15 @@ def dashboard(runner_waiting):
 # ---------------------------------------------------------------- backups (RustFS)
 
 _bk = {"at": 0, "list": []}
+_bk_lock = threading.Lock()
 
 
 def backups(target=None):
+    with _bk_lock:   # one listing at a time, the others get its result
+        return _backups(target)
+
+
+def _backups(target):
     import backup as bk
     if time.time() - _bk["at"] > 120:
         raw = json.loads(bk.rclone(["lsjson", "-R", "--files-only", bk.remote("")], timeout=120) or b"[]")

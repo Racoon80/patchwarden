@@ -330,7 +330,7 @@ function TargetDrawer({ id, onClose }: { id: string | null; onClose: () => void 
                 <>
                   <dt>{tr("Changelog")}</dt>
                   <dd>
-                    <a href={extra("changelog")!} target="_blank" rel="noreferrer noopener">
+                    <a href={/^https:\/\//.test(extra("changelog")!) ? extra("changelog")! : undefined} target="_blank" rel="noreferrer noopener">
                       {extra("changelog")} <Icon name="external" size={11} />
                     </a>
                   </dd>

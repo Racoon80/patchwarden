@@ -87,6 +87,17 @@ def mode_of(info):
     return "template", lab
 
 
+def labels_from_image(addr, info):
+    """An image can bring compose labels of its own and so name a compose file of its choice on this host."""
+    out = sh(addr, f"docker image inspect --format '{{{{json .Config.Labels}}}}' {shlex.quote(info['Image'])} 2>/dev/null || true",
+             60, check=False)
+    try:
+        lab = json.loads(out) or {}
+    except ValueError:
+        return True   # cannot tell: a person decides
+    return any(k in lab for k in ("com.docker.compose.project.config_files", "com.docker.compose.project.working_dir"))
+
+
 def check_host(item):
     c = _c()
     if item["kind"] != "docker":
@@ -195,6 +206,9 @@ def fix_dependents(addr, name, old_ids, since=None):
             if pol not in ("always", "unless-stopped") or (since and (fin is None or fin < since - 5)):
                 continue  # it was off before we touched the parent
         dmode, dlab = mode_of(dinfo)
+        if dmode == "compose" and labels_from_image(addr, dinfo):
+            fixed.append(f"{dname} (Feeler)")
+            continue
         pw.log("night: dependent", dname, "->", name)
         if dmode == "compose":
             base = compose_base(dlab, addr)
@@ -259,6 +273,8 @@ def preflight(item):
     if lab.get("com.nextcloud.appapi") or name == "appapi-harp" or name.startswith("nc_app_"):
         raise Refused("gëtt vun der Nextcloud AppAPI verwalt – an Nextcloud ënner Apps aktualiséieren")
     ref = check_allowed(item, info)
+    if mode == "compose" and labels_from_image(addr, info):
+        raise Refused("Compose-Labele kommen aus dem Image selwer – mat der Hand")
     if mode == "template":
         tmpl = f"/boot/config/plugins/dockerMan/templates-user/my-{name}.xml"
         if "yes" not in sh(addr, f"[ -f {shlex.quote(tmpl)} ] && echo yes || true", 30, check=False):
@@ -268,6 +284,7 @@ def preflight(item):
     return addr, name, info, ref, mode
 
 
+RESULTS = {"done", "rolledback", "broken", "failed", "unchanged", "rebooting", "dry-run"}
 _AIO = {}  # the AIO update of this run: all AIO items are done by one call of the mastercontainer
 
 
@@ -382,6 +399,8 @@ def run_item(item, dry=False):
     try:
         sh(addr, f"docker tag {shlex.quote(keep)} {shlex.quote(ref)}", 60)
         info2 = inspect(addr, name) or info
+        # how it was made is decided by the container before the update: the new image may bring labels of its own
+        info2["Config"]["Labels"] = info["Config"].get("Labels")
         info2["State"]["Running"] = was_running  # recreate in the state it had before the night
         recreate(addr, info2, pull=False)
         ok2, why2 = healthy(addr, name, was_running, stable)
@@ -494,6 +513,8 @@ def night(dry=False, only=None, ids=None, origin="night"):
                     continue
                 # backup or simulation failed before anything was changed: stays queued
                 r = {"num": item["num"], "name": item["name"], "result": "failed", "why": str(e)[:300]}
+            if r.get("result") not in RESULTS or (r["result"] == "dry-run") != bool(dry):
+                r = {"num": item["num"], "name": item["name"], "result": "failed", "why": "onverständlecht Resultat"}
             rec["results"].append(r)
             pw.log("night", r)
             if dry:

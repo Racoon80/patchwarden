@@ -13,7 +13,8 @@ from . import auth, db, mobile
 
 router = APIRouter()
 admin = auth.need("admin")
-MAX_RESULT = 90 * 2**20
+_poll = {}      # agent -> its open poll
+_uploads = set()   # agents that are sending a result right now
 
 INSTALLER = r'''#!/bin/bash
 # Patchwarden agent for the Unraid host %(name)s
@@ -80,13 +81,15 @@ async def poll(request: Request):
         version = ""
     if await asyncio.to_thread(agents.alive, name, version):
         await asyncio.to_thread(_adopt, name)
-    # short waits: a closed connection must not take a job with it for long
-    for _ in range(25):
-        if await request.is_disconnected():
-            return JSONResponse({})
-        job = await asyncio.to_thread(agents.next_job, name, 1)
+    # one open poll per agent (a new one ends the old), and it waits without holding a thread
+    mine = _poll[name] = object()
+    for _ in range(50):
+        if _poll.get(name) is not mine or await request.is_disconnected():
+            break
+        job = agents.next_job(name)
         if job:
             return {"job": job[0], "sig": job[1]}
+        await asyncio.sleep(0.5)
     return {}
 
 
@@ -102,16 +105,24 @@ async def step(request: Request):
 @router.post("/api/agent/result/{jid}")
 async def result(request: Request, jid: str):
     name = await asyncio.to_thread(_agent, request)
-    parts, size = [], 0
-    async for p in request.stream():
-        size += len(p)
-        if size > MAX_RESULT:
-            return JSONResponse({"error": "too big"}, 413)
-        parts.append(p)
+    most = agents.expects(name, jid)
+    if not most:   # before a single byte is read
+        return JSONResponse({"error": "gone"}, 410)
+    if name in _uploads:
+        return JSONResponse({"error": "busy"}, 429)
+    _uploads.add(name)
     try:
-        body = await asyncio.to_thread(agents.unpack, b"".join(parts))
-    except Exception:
+        parts, size = [], 0
+        async for p in request.stream():
+            size += len(p)
+            if size > most[0]:
+                return JSONResponse({"error": "too big"}, 413)
+            parts.append(p)
+        body = await asyncio.to_thread(agents.unpack, b"".join(parts), most[1])
+    except (ValueError, OSError, EOFError):
         raise HTTPException(400, {"error": "Ongëlteg Ufro."})
+    finally:
+        _uploads.discard(name)
     await asyncio.to_thread(agents.alive, name)
     if not await asyncio.to_thread(agents.answer, name, jid, body):
         return JSONResponse({"error": "gone"}, 410)

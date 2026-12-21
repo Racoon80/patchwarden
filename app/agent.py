@@ -36,7 +36,8 @@ _current = {"id": None}
 # ---------------------------------------------------------------- this host instead of SSH
 
 def host_args(addr, cmd=None, *a, **k):
-    return ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "--", "env", "-i", "HOME=/root", "PATH=" + HOST_PATH, "bash", "-c", cmd or "true"]
+    return ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "--", "env", "-i", "HOME=/root", "PATH=" + HOST_PATH, "bash", "-c",
+            "umask 022; " + (cmd or "true")]   # the umask of this process is stricter; host files keep their usual rights
 
 
 def host_run(addr, cmd, timeout=300, user=None, jump=None, check=False):

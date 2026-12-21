@@ -674,5 +674,8 @@ const d: Record<string, string> = {
   "Den Agent, deen elo do leeft, verléiert domat den Zougang, bis déi nei Datei ausgefouert ass.": "Der Agent, der jetzt dort läuft, verliert damit den Zugang, bis die neue Datei ausgeführt ist.",
   "Den Agent verléiert den Zougang. De Container um Server hëls du mat „bash … uninstall“ ewech.": "Der Agent verliert den Zugang. Den Container auf dem Server entfernst du mit „bash … uninstall“.",
   "iwwer Agent": "über Agent",
+  "Ugemellt als {name}": "Angemeldet als {name}",
+  "iPhone verbannen": "iPhone verbinden",
+  "Soll dësen iPhone mat dengem Kont verbonne ginn? Klick nëmmen, wann s du d'Umeldung grad an der App ugefaangen hues.": "Soll dieses iPhone mit deinem Konto verbunden werden? Klicke nur, wenn du die Anmeldung gerade in der App begonnen hast.",
 };
 export default d;

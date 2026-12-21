@@ -83,7 +83,8 @@ def packages_of(sbom, env=()):
 
 def key_of(t):
     if t["kind"] == "docker":
-        return t["image_id"]
+        import agents   # what an agent says about an image counts for its own host only
+        return f"agent:{t['host']}:{t['image_id']}" if agents.is_agent(t["host"]) else t["image_id"]
     h = hashlib.sha1("\0".join(t[k] for k in ("_osrelease", "_debv", "_dpkg", "_apk")).encode()).hexdigest()[:16]
     return f"pkg:{t['id']}:{h}"
 
@@ -93,7 +94,11 @@ def _make(t, max_size):
     if t["kind"] == "docker":
         import agents
         if agents.is_agent(t["host"]):
-            return agents.sbom(t["host"], t["image_id"])
+            agents.budget(t["host"])
+            s = agents.sbom(t["host"], t["image_id"])
+            if not isinstance(s, dict) or len(_pack(s)) > 8 * 2**20:
+                raise RuntimeError("Agent: onverständlech Äntwert")
+            return s
         if t.get("size", 0) > max_size:
             raise RuntimeError(f"Image ze grouss fir de Scan ({t['size'] // 2**30} GB)")
         return pw.trivy(["image", "--image-src", "docker", "--timeout", "30m"] + fmt + [t["image_id"]], 2400)

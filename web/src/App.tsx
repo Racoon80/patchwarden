@@ -25,6 +25,7 @@ import { Logo } from "./components/Icon";
 import { LoginPage } from "./pages/Login";
 import { DashboardPage } from "./pages/Dashboard";
 import { UpdatesPage } from "./pages/Updates";
+import { AppConnectPage } from "./pages/AppConnect";
 import type { Role } from "./api/types";
 import { t } from "./i18n";
 
@@ -58,6 +59,7 @@ export function App() {
   return (
     <MeProvider me={me.data}>
       <Routes>
+        <Route path="app-connect" element={<AppConnectPage />} />
         <Route element={<Layout />}>
           <Route index element={<DashboardPage />} />
           <Route path="updates" element={<UpdatesPage />} />

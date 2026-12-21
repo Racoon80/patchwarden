@@ -287,6 +287,9 @@ T = {
     "Op dësem Host leeft de Patchwarden selwer, do brauch et keen Agent.": {
         "de": "Auf diesem Host läuft Patchwarden selbst, da braucht es keinen Agenten.",
         "fr": "Patchwarden tourne lui-même sur cet hôte, pas besoin d'agent.", "en": "Patchwarden itself runs on this host, it needs no agent."},
+    "Ze vill Umeldungen op eemol. Probéier nach eng Kéier.": {
+        "de": "Zu viele Anmeldungen auf einmal. Versuche es noch einmal.", "fr": "Trop de connexions à la fois. Réessaie.",
+        "en": "Too many sign-ins at once. Try again."},
     # field names used in the messages above
     "Scan": {"de": "Scan", "fr": "Scan", "en": "Scan"},
     "Nuecht-Laf": {"de": "Nachtlauf", "fr": "Exécution nocturne", "en": "Night run"},
@@ -421,6 +424,9 @@ PHRASES = {
     "den Agent aktualiséiert een, andeems een en nei installéiert": (
         "den Agenten aktualisiert man, indem man ihn neu installiert", "l'agent se met à jour en le réinstallant",
         "the agent is updated by installing it again"),
+    "Compose-Labele kommen aus dem Image selwer": ("Compose-Labels kommen aus dem Image selbst",
+        "les labels Compose viennent de l'image elle-même", "the compose labels come from the image itself"),
+    "onverständlecht Resultat": ("unverständliches Resultat", "résultat incompréhensible", "result not understood"),
     "Späicherplaz": ("Speicherplatz", "Espace disque", "Disk space"),
     "Keng Plaz": ("Kein Speicherplatz", "Pas d'espace disque", "No disk space"),
     "Keng Plaz op": ("Kein Speicherplatz auf", "Pas d'espace disque sur", "No disk space on"),

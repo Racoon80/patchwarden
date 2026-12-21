@@ -404,6 +404,8 @@ def registry_digest(ref):
             wa = e.headers.get("WWW-Authenticate", "")
             if e.code == 401 and attempt == 0 and wa.lower().startswith("bearer"):
                 f = dict(re.findall(r'(\w+)="([^"]*)"', wa))
+                if urllib.parse.urlparse(f.get("realm", "")).scheme != urllib.parse.urlparse(url).scheme:
+                    raise RuntimeError("registry: token address with another scheme")
                 q = urllib.parse.urlencode({k: v for k, v in (("service", f.get("service")),
                                                               ("scope", f.get("scope") or f"repository:{repo}:pull")) if v})
                 with urllib.request.urlopen(urllib.request.Request(f["realm"] + "?" + q, headers={"User-Agent": UA}),
@@ -439,7 +441,7 @@ def collect_docker_local(host):
 def check_image_updates(targets):
     cache = {}
     for t in targets:
-        if t["kind"] != "docker" or t.get("locally_built") or "local_digests" not in t:
+        if t["kind"] != "docker" or t.get("locally_built") or not isinstance(t.get("local_digests"), list):
             continue  # remote Unraid boxes bring Unraid's own update status
         ref = t["image"]
         if ref.startswith("sha256:"):
@@ -655,8 +657,10 @@ def write_rootfs(t):
 def add_vulns(targets, dbver, max_size, quick=False):
     """Software list (stored, see software.py) and CVEs of freshly collected targets. quick = download only the CVE
     lists of programs that are new here."""
+    import agents
     import software as sw
     import feeds
+    agents.new_scan()
 
     def each(fn):
         for t in targets:
@@ -1119,7 +1123,9 @@ def serve():
     from server.app import app
     port = int(os.environ.get("PW_PORT", "8080"))
     from server import mobile
-    ports = [port] + ([mobile.PORT] if mobile.public_url() else [])   # the second one: only for the iPhone app
+    if port == mobile.PORT:
+        sys.exit("PW_PORT and PW_APP_PORT must be different: the second one is the door to the outside")
+    ports = [port] + ([mobile.PORT] if mobile.public_url() else [])
     socks = []
     for p in ports:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1127,7 +1133,7 @@ def serve():
         s.bind(("0.0.0.0", p))
         socks.append(s)
     log("listening on", *ports)
-    uvicorn.Server(uvicorn.Config(app, log_level="warning", proxy_headers=True, access_log=False,
+    uvicorn.Server(uvicorn.Config(app, log_level="warning", proxy_headers=True, access_log=False, server_header=False,
                                   forwarded_allow_ips=os.environ.get("PW_TRUSTED_PROXIES", "127.0.0.1"))).run(sockets=socks)
 
 
@@ -1136,6 +1142,7 @@ import urllib.parse  # noqa: E402
 if __name__ == "__main__":
     sys.modules["patchwarden"] = sys.modules["__main__"]  # one LOCK/DB/PROGRESS for night.py, web.py …
     cmd = sys.argv[1] if len(sys.argv) > 1 else "serve"
+    os.umask(0o077)   # database, settings and tokens are for this process only
     if cmd == "serve":
         serve()
     elif cmd == "agent":

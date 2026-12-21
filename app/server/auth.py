@@ -2,7 +2,9 @@
 
 Roles: viewer < approver < admin. A session cookie holds a random token; the database keeps only its SHA-256.
 """
+import asyncio
 import base64
+import concurrent.futures
 import datetime as dt
 import hashlib
 import hmac
@@ -25,7 +27,6 @@ COOKIE = "pw_session"
 ROLES = {"viewer": 1, "approver": 2, "admin": 3}
 _fails = {}           # key (ip or username) -> [timestamps]
 _flock = threading.Lock()
-_oidc_pending = {}    # state -> {"verifier","nonce","at","next"}
 
 
 # ---------------------------------------------------------------- passwords + TOTP
@@ -122,7 +123,8 @@ def new_session(user_id, request):
 
 
 def set_cookie(response, request, tok):
-    secure = request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https"
+    from . import mobile
+    secure = mobile.outside(request) or request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https"
     response.set_cookie(COOKIE, tok, max_age=session_hours() * 3600, httponly=True, samesite="strict",
                         secure=secure, path="/")
 
@@ -142,7 +144,7 @@ def current_user(request):
         # local UI tests only (read-only mode): act as this user without a login
         return db.one("SELECT * FROM users WHERE username=?", (os.environ["PW_DEV_AUTOLOGIN"],))
     from . import mobile
-    if request.headers.get("authorization", "").startswith("Bearer " + mobile.PREFIX) or mobile.outside(request):
+    if request.headers.get("authorization", "").startswith("Bearer " + mobile.PREFIX):
         return mobile.device_user(request)
     tok = request.cookies.get(COOKIE)
     if not tok:
@@ -151,6 +153,8 @@ def current_user(request):
                  (hashlib.sha256(tok.encode()).hexdigest(), pw.now()))
     if not row or row["disabled"]:
         return None
+    if mobile.outside(request):
+        return mobile.capped(row) if row["auth"] == "oidc" else None
     return row
 
 
@@ -216,22 +220,82 @@ def oidc_conf():
 
 
 _disco = {}
+_disco_lock = threading.Lock()
+_POOL = concurrent.futures.ThreadPoolExecutor(4, "idp")   # a slow identity provider must not take the other threads
+_waiting = [0]
+
+
+async def idp(fn, *a):
+    """Run something that talks to the identity provider: at most 4 at a time and 40 in the queue."""
+    if _waiting[0] >= 40:
+        raise HTTPException(503, {"error": "Ze vill Umeldungen op eemol. Probéier nach eng Kéier."})
+    _waiting[0] += 1
+    try:
+        return await asyncio.get_running_loop().run_in_executor(_POOL, fn, *a)
+    finally:
+        _waiting[0] -= 1
 
 
 def _http_json(url, data=None, headers=None):
     req = urllib.request.Request(url, data=data, headers={"User-Agent": pw.UA, "Accept": "application/json",
                                                            **(headers or {})})
-    with urllib.request.urlopen(req, timeout=15) as r:
-        return json.load(r)
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.loads(r.read(2 * 2**20))
 
 
 def discovery(issuer):
-    d = _disco.get(issuer)
-    if d and d[0] > time.time():
-        return d[1]
-    doc = _http_json(issuer.rstrip("/") + "/.well-known/openid-configuration")
-    _disco[issuer] = (time.time() + 3600, doc)
-    return doc
+    with _disco_lock:
+        d = _disco.get(issuer)
+        if not d or d[0] < time.time():
+            try:
+                d = (time.time() + 3600, _http_json(issuer.rstrip("/") + "/.well-known/openid-configuration"))
+            except Exception as e:
+                pw.log("oidc discovery", e)
+                d = (time.time() + 20, None)   # not again for every request while it is down
+            _disco[issuer] = d
+    if not d[1]:
+        raise HTTPException(503, {"error": "OIDC-Feeler, kuck de Log."})
+    return d[1]
+
+
+# A sign-in that has begun is kept by the browser, not here: a signed cookie. So strangers cannot fill a table, and an
+# answer only counts in the browser that asked for it.
+_STATE_KEY = secrets.token_bytes(32)   # a restart ends sign-ins that are under way
+
+
+def _sign_state(d):
+    raw = base64.urlsafe_b64encode(json.dumps(d).encode()).decode()
+    return raw + "." + hmac.new(_STATE_KEY, raw.encode(), hashlib.sha256).hexdigest()
+
+
+def _secure(request):
+    from . import mobile
+    return mobile.outside(request) or request.url.scheme == "https"
+
+
+def _state_name(request, state):
+    # __Host-: no other host of the domain can plant one
+    return ("__Host-" if _secure(request) else "") + "pw_oidc_" + hashlib.sha256(state.encode()).hexdigest()[:12]
+
+
+def set_state(resp, request, cookie):
+    resp.set_cookie(cookie[0], cookie[1], max_age=600, httponly=True, samesite="lax", path="/", secure=_secure(request))
+
+
+def clear_state(resp, request, state):
+    resp.delete_cookie(_state_name(request, state), path="/", secure=_secure(request), httponly=True, samesite="lax")
+
+
+def pending(request, state):
+    """What this browser started with this state, or None."""
+    if not state or len(state) > 200:
+        return None
+    raw, _, sig = (request.cookies.get(_state_name(request, state)) or "").partition(".")
+    if not hmac.compare_digest(sig.encode(), hmac.new(_STATE_KEY, raw.encode(), hashlib.sha256).hexdigest().encode()):
+        return None
+    d = json.loads(base64.urlsafe_b64decode(raw))
+    from . import mobile
+    return d if d["state"] == state and d["outside"] == mobile.outside(request) and d["at"] > time.time() - 600 else None
 
 
 def redirect_uri(request):
@@ -251,16 +315,15 @@ def oidc_start(request, app=None):
         raise HTTPException(404, {"error": "OIDC ass net agestallt."})
     doc = discovery(o["issuer"])
     state, nonce, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(24), secrets.token_urlsafe(48)
-    t = time.time()
-    for k in [k for k, v in _oidc_pending.items() if v["at"] < t - 600]:
-        _oidc_pending.pop(k)
-    _oidc_pending[state] = {"verifier": verifier, "nonce": nonce, "at": t, "app": app}
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     q = urllib.parse.urlencode({"response_type": "code", "client_id": o["client_id"],
                                 "redirect_uri": redirect_uri(request), "scope": "openid profile email groups",
                                 "state": state, "nonce": nonce, "code_challenge": challenge,
                                 "code_challenge_method": "S256"})
-    return doc["authorization_endpoint"] + "?" + q
+    from . import mobile
+    keep = {"state": state, "verifier": verifier, "nonce": nonce, "at": time.time(), "app": app,
+            "outside": mobile.outside(request)}
+    return doc["authorization_endpoint"] + "?" + q, (_state_name(request, state), _sign_state(keep))
 
 
 def _claims_from_id_token(tok):
@@ -272,16 +335,10 @@ def _claims_from_id_token(tok):
         return {}
 
 
-def oidc_app(state):
-    """Did the app start this sign-in? Then what it sent, else None."""
-    return (_oidc_pending.get(state or "") or {}).get("app")
-
-
-def oidc_callback(request, code, state):
+def oidc_callback(request, code, p):
     """Returns the user row or raises HTTPException."""
     o = oidc_conf()
-    p = _oidc_pending.pop(state or "", None)
-    if not p or p["at"] < time.time() - 600 or not code:
+    if not p or not code:
         raise HTTPException(400, {"error": "Login ofgelaf. Probéier nach eng Kéier."})
     doc = discovery(o["issuer"])
     body = urllib.parse.urlencode({"grant_type": "authorization_code", "code": code,
@@ -291,7 +348,8 @@ def oidc_callback(request, code, state):
     idc = _claims_from_id_token(tok.get("id_token", ""))
     aud = idc.get("aud")
     auds = aud if isinstance(aud, list) else [aud]
-    if idc.get("nonce") != p["nonce"] or o["client_id"] not in auds:
+    if idc.get("nonce") != p["nonce"] or o["client_id"] not in auds or idc.get("exp", 0) < time.time() - 60 \
+            or str(idc.get("iss", "")).rstrip("/") != str(doc.get("issuer", "")).rstrip("/"):
         raise HTTPException(400, {"error": "OIDC-Äntwert stëmmt net (nonce/aud)."})
     info = _http_json(doc["userinfo_endpoint"], headers={"Authorization": "Bearer " + tok["access_token"]})
     sub = info.get("sub") or idc.get("sub")

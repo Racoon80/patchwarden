@@ -1,14 +1,16 @@
-"""The iPhone app: sign-in, devices, push, and the only door to the outside.
+"""The door to the outside, for the web page away from home, the iPhone app and the agents; app sign-in, devices, push.
 
 Door: when `app.public_url` is configured, the server listens on a second port (PW_APP_PORT, 8081). The reverse proxy
-points there and nowhere else. On that port only the paths in PUBLIC exist, and only with the token of a signed-in
-phone: no web page, no local login, no settings, SSH keys, users, audit, backups, /mcp or chat-agent API. It is
-decided by the port the request came in on, not by a header that somebody could send.
+points there and nowhere else. On that port only the paths in PUBLIC exist, and only for a signed-in phone or a browser
+session of the identity provider: no local login, no settings, SSH keys, users, audit, /mcp or chat-agent API. Out there
+nobody is more than an approver, so a stolen session does not lead to the keys of the servers. It is decided by the port
+the request came in on, not by a header that somebody could send.
 
-Sign-in: the app opens /api/app/login in the system browser -> identity provider -> back here -> a one-time code goes
-to the app (patchwarden://auth). The code is bound to a secret that never leaves the app (PKCE), so whoever catches
+Sign-in: the app opens /api/app/login in the system browser. Outside that leads to the identity provider; inside the house
+to the normal sign-in of the web page (local users too) and a button "connect this phone". Then a one-time code goes to
+the app (patchwarden://auth). The code is bound to a secret that never leaves the app (PKCE), so whoever catches
 the address holds nothing. The app trades it for its own token, stored here as a hash.
-A phone can never do more than an approver, and signs in again after 30 idle days or 90 days in any case, so that
+A phone can never do more than an approver, and signs in again after 14 idle days or 30 days in any case, so that
 somebody who loses the group at the identity provider also loses the app.
 """
 import asyncio
@@ -34,11 +36,12 @@ from .i18n import lang_of, localize, tr
 router = APIRouter()
 PORT = int(os.environ.get("PW_APP_PORT", "8081"))
 PREFIX = "pwapp_"
-IDLE_DAYS, MAX_DAYS = 30, 90
+IDLE_DAYS, MAX_DAYS = 14, 30
 AGENT = re.compile(r"/api/agent/(poll|step|result/[0-9a-f]{16})")   # agents bring their own token (agents_api.py)
-NO_TOKEN = {("GET", "/api/app/login"), ("GET", "/api/auth/oidc/callback"), ("POST", "/api/app/token")}
+NO_TOKEN = {("GET", "/api/auth/config"), ("GET", "/api/auth/oidc/start"), ("POST", "/api/auth/logout"),
+            ("GET", "/api/app/login"), ("GET", "/api/auth/oidc/callback"), ("POST", "/api/app/token")}
 PUBLIC = [(m, re.compile(p)) for m, p in (
-    ("GET", r"/api/(me|dashboard|items|inventory|vulns|software|eol|runs|alerts|events)"),
+    ("GET", r"/api/(me|dashboard|items|inventory|vulns|software|eol|runs|alerts|events|backups)"),
     ("GET", r"/api/(items|runs)/[\w-]{1,64}"), ("GET", r"/api/inventory/.{1,200}"),
     ("POST", r"/api/(items/act|scan|app/push|app/logout)"))]
 
@@ -53,19 +56,30 @@ def public_url():
 
 
 def outside(request):
-    return (request.scope.get("server") or ("", 0))[1] == PORT and bool(public_url())
+    """Decided by the socket alone. Never by the config: it can change while the port stays open. Unknown = outside."""
+    s = request.scope.get("server")
+    return not s or s[1] == PORT
 
 
 def door(request):
     """None = may pass, otherwise the answer. Called for every request before anything else."""
     if not outside(request):
         return None
-    call = (request.method, request.url.path)
+    url = public_url()
+    if not url:
+        return JSONResponse({"error": "closed"}, 503)
+    if request.headers.get("host", "").lower() != urllib.parse.urlparse(url).netloc.lower():
+        return JSONResponse({"error": "unknown"}, 404)
+    # the path the router uses; request.url is put together with the Host header, which the caller chooses
+    call = (request.method, request.scope["path"])
     if call in NO_TOKEN or call[0] == "POST" and AGENT.fullmatch(call[1]):
+        return None
+    # the page itself: files without secrets. A Bearer token means the chat-agent API, which stays inside.
+    if call[0] in ("GET", "HEAD") and not re.match(r"/+(api|mcp)(/|$)", call[1]) and "authorization" not in request.headers:
         return None
     if not any(call[0] == m and p.fullmatch(call[1]) for m, p in PUBLIC):
         return JSONResponse({"error": "unknown"}, 404)
-    if not device_user(request):
+    if not auth.current_user(request):
         return JSONResponse({"error": "login"}, 401)
     return None
 
@@ -87,23 +101,56 @@ def device_user(request):
         return None
     d = db.one("SELECT u.*, d.id AS device, d.last_used AS seen FROM app_devices d JOIN users u ON u.id=d.user_id "
                "WHERE d.token_hash=? AND d.created>? AND d.last_used>?", (_hash(h[7:].strip()), _ago(MAX_DAYS), _ago(IDLE_DAYS)))
-    if not d or d["disabled"]:
+    if not d or d["disabled"] or outside(request) and d["auth"] != "oidc":   # local accounts work inside only
         return None
     if d.pop("seen")[:15] != pw.now()[:15]:   # at most one write every ten minutes
         db.x("UPDATE app_devices SET last_used=? WHERE id=?", (pw.now(), d["device"]))
-    if d["role"] == "admin":
-        d["role"] = "approver"
-    return d
+    return capped(d)
+
+
+def forget_phones(user_id):
+    """After a new password or second factor every phone signs in again."""
+    db.x("DELETE FROM app_devices WHERE user_id=?", (user_id,))
+
+
+def capped(user):
+    if user["role"] == "admin":
+        user["role"] = "approver"
+    return user
+
+
+def _check(challenge, state):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", challenge) or not re.fullmatch(r"[A-Za-z0-9_-]{8,100}", state):
+        raise HTTPException(400, {"error": "Ongëlteg Ufro."})
 
 
 @router.get("/api/app/login")
-async def app_login(request: Request, challenge: str = "", state: str = ""):
-    if not re.fullmatch(r"[\w-]{43}", challenge) or not re.fullmatch(r"[\w-]{8,100}", state):
-        raise HTTPException(400, {"error": "Ongëlteg Ufro."})
-    return RedirectResponse(await asyncio.to_thread(auth.oidc_start, request, {"challenge": challenge, "state": state}), 302)
+async def app_login(request: Request, challenge: str = "", state: str = "", via: str = ""):
+    _check(challenge, state)
+    if not outside(request) and via != "oidc":
+        return RedirectResponse("/app-connect?" + urllib.parse.urlencode({"challenge": challenge, "state": state}), 302)
+    url, cookie = await auth.idp(auth.oidc_start, request, {"challenge": challenge, "state": state})
+    resp = RedirectResponse(url, 302)
+    auth.set_state(resp, request, cookie)
+    return resp
+
+
+@router.post("/api/app/grant")
+async def app_grant(request: Request, u=Depends(auth.need("viewer"))):
+    """The button "connect this phone" on the web page (inside only: not in PUBLIC). A phone cannot connect another one."""
+    b = await _body(request)
+    app = {"challenge": str(b.get("challenge") or ""), "state": str(b.get("state") or "")}
+    _check(**app)
+    if u.get("device"):
+        raise HTTPException(403, {"error": "role"})
+    return {"url": await asyncio.to_thread(app_url, app, u)}
 
 
 def back_to_app(app, user=None, error=None):
+    return RedirectResponse(app_url(app, user, error), 302)
+
+
+def app_url(app, user=None, error=None):
     """Where the identity provider's answer ends for a sign-in that the app started."""
     q = {"state": app["state"]}
     if user:
@@ -114,18 +161,17 @@ def back_to_app(app, user=None, error=None):
         q["code"] = code
     else:
         q["error"] = str(error)[:200]
-    return RedirectResponse("patchwarden://auth?" + urllib.parse.urlencode(q), 302)
+    return "patchwarden://auth?" + urllib.parse.urlencode(q)
 
 
 def _trade(ip, code, verifier, name):
-    if auth.throttled("app:" + ip):
-        raise HTTPException(429, {"error": "Ze vill falsch Versich. Waart 5 Minutten."})
+    # no throttle: outside everybody has the address of the proxy, so it would only lock the owner out; the code has 256
+    # bits, lives two minutes and is gone after one try
     r = db.one("SELECT * FROM app_codes WHERE code_hash=?", (_hash(code),))
     # one try per code: right or wrong, it is gone (rowcount decides when two requests race)
     gone = db.x("DELETE FROM app_codes WHERE code_hash=?", (_hash(code),))[1]
     want = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     if not r or not gone or r["expires"] < time.time() or not secrets.compare_digest(want, r["challenge"]):
-        auth.failed("app:" + ip)
         raise HTTPException(401, {"error": "Login ofgelaf. Probéier nach eng Kéier."})
     tok = PREFIX + secrets.token_urlsafe(32)
     db.x("INSERT INTO app_devices(user_id,name,token_hash,created,last_used) VALUES(?,?,?,?,?)",

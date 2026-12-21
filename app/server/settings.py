@@ -231,5 +231,5 @@ def put(body):
         if url and not re.match(r"^https?://[A-Za-z0-9.:-]+$", url):
             _bad("Adress vun der Säit: z.B. https://patchwarden.example.org")
         new["web"] = {"public_url": url, "session_hours": _int(w.get("session_hours", 12), 1, 168, "Sessioun")}
-    pw.jsave(pw.CONFIG_FILE, {k: new[k] for k in MANAGED if k in new})
+    pw.jsave(pw.CONFIG_FILE, {**cur, **{k: new[k] for k in MANAGED if k in new}})   # keys without a field here stay
     return get()
