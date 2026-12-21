@@ -650,7 +650,6 @@ const d: Record<string, string> = {
   "Sécherheets-Updates bis": "Sicherheitsupdates bis",
   "Fräi Plaz op d'mannst (GB)": "Freier Speicher mindestens (GB)",
   "Bei manner fänkt keen Update un, an du kriss en Alarm. Méi wéi „Minimum free space“ am Unraid huelen.": "Bei weniger beginnt kein Update, und du bekommst einen Alarm. Höher als „Minimum free space“ in Unraid wählen.",
-  "Grupp": "Gruppe",
   "Grupp derbäi": "Gruppe hinzufügen",
   "Numm vun der Grupp": "Name der Gruppe",
   "Grupp {x} opléisen, d'Hoste bleiwen": "Gruppe {x} auflösen, die Hosts bleiben",
