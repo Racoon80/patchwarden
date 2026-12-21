@@ -14,7 +14,7 @@ HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 NAME = re.compile(r"^[A-Za-z0-9._ -]{1,64}$")
 ADDR = re.compile(r"^[A-Za-z0-9.:-]{1,253}$")
 MANAGED = ("scan_time", "night_time", "night_last_start", "night_pve_last_start", "night_unraid_last_start",
-           "night_run_enabled", "stable_seconds", "rollback_keep_days", "max_image_bytes", "night_exclude", "report",
+           "night_run_enabled", "stable_seconds", "rollback_keep_days", "min_free_gb", "max_image_bytes", "night_exclude", "report",
            "pve", "ssh_hosts", "unraid", "libvirt", "api_clients", "oidc", "web")
 
 
@@ -28,6 +28,7 @@ def get():
                                                   ("night_unraid_last_start", "03:30"))}
         | {"night_run_enabled": bool(c.get("night_run_enabled"))},
         "run": {"stable_seconds": c.get("stable_seconds", 60), "rollback_keep_days": c.get("rollback_keep_days", 7),
+                "min_free_gb": c.get("min_free_gb", 50),
                 "max_image_gb": round(c.get("max_image_bytes", 20 * 2**30) / 2**30, 1),
                 "night_exclude": list(c.get("night_exclude", []))},
         "report": {"enabled": True, "only_new": True, "time": "07:30"} | (c.get("report") or {}),
@@ -153,6 +154,8 @@ def put(body):
             new["stable_seconds"] = _int(r["stable_seconds"], 10, 1800, "Stabil Zäit")
         if "rollback_keep_days" in r:
             new["rollback_keep_days"] = _int(r["rollback_keep_days"], 1, 90, "Rollback-Deeg")
+        if "min_free_gb" in r:
+            new["min_free_gb"] = _int(r["min_free_gb"], 1, 10000, "Fräi Plaz")
         if "max_image_gb" in r:
             try:
                 gb = float(r["max_image_gb"])

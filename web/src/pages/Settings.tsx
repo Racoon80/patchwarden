@@ -55,6 +55,7 @@ function validate(s: Settings): Record<string, string> {
   }
   put("run.stable_seconds", intErr(s.run.stable_seconds, 10, 900));
   put("run.rollback_keep_days", intErr(s.run.rollback_keep_days, 1, 90));
+  put("run.min_free_gb", intErr(s.run.min_free_gb, 1, 10000));
   put("run.max_image_gb", intErr(s.run.max_image_gb, 1, 200));
   put("report.time", timeErr(s.report.time));
   s.targets.pve_nodes.forEach((h, i) => {
@@ -230,6 +231,7 @@ export default function SettingsPage() {
             <div className="form-grid">
               <NumField id="n-stable" label={t("Stabil-Zäit (Sekonnen)")} value={draft.run.stable_seconds} onChange={(v) => upd("run", { stable_seconds: v })} error={err("run.stable_seconds")} hint={t("Sou laang muss eng App nom Update gesond lafen")} />
               <NumField id="n-keep" label={t("Rollback halen (Deeg)")} value={draft.run.rollback_keep_days} onChange={(v) => upd("run", { rollback_keep_days: v })} error={err("run.rollback_keep_days")} hint={t("Al Imagen a Snapshots")} />
+              <NumField id="n-free" label={t("Fräi Plaz op d'mannst (GB)")} value={draft.run.min_free_gb} onChange={(v) => upd("run", { min_free_gb: v })} error={err("run.min_free_gb")} hint={t("Bei manner fänkt keen Update un, an du kriss en Alarm. Méi wéi „Minimum free space“ am Unraid huelen.")} />
               <NumField id="n-maxgb" label={t("Max. Image-Gréisst (GB)")} value={draft.run.max_image_gb} onChange={(v) => upd("run", { max_image_gb: v })} error={err("run.max_image_gb")} hint={t("Méi grouss = net an der Nuecht")} />
             </div>
             <Field label={t("Ni an der Nuecht")} hint="">

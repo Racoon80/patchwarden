@@ -315,7 +315,7 @@ function hash(s: string): string {
 export function defaultSettings(): Settings {
   return {
     schedule: { scan_time: "05:30", night_time: "02:30", night_last_start: "04:30", night_pve_last_start: "03:45", night_unraid_last_start: "03:30", night_run_enabled: true },
-    run: { stable_seconds: 60, rollback_keep_days: 7, max_image_gb: 20, night_exclude: ["patchwarden", "Hermes-Agent", "rustfs", "authentik-postgresql"] },
+    run: { stable_seconds: 60, rollback_keep_days: 7, min_free_gb: 50, max_image_gb: 20, night_exclude: ["patchwarden", "Hermes-Agent", "rustfs", "authentik-postgresql"] },
     report: { enabled: true, time: "07:30", only_new: true },
     targets: {
       pve_nodes: [

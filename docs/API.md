@@ -114,7 +114,7 @@ Result words: done ✅ gemaach · rolledback ↩️ zréckgerullt · broken 🆘
 
 ## Settings (admin)
 `GET /api/settings` → `{"schedule":{"scan_time":"05:30","night_time":"02:30","night_last_start":"04:30","night_pve_last_start":"03:45","night_unraid_last_start":"03:30","night_run_enabled":true},
- "run":{"stable_seconds":60,"rollback_keep_days":7,"max_image_gb":20,"night_exclude":["patchwarden",…]},
+ "run":{"stable_seconds":60,"rollback_keep_days":7,"min_free_gb":50,"max_image_gb":20,"night_exclude":["patchwarden",…]},
  "report":{"enabled":true,"time":"07:30","only_new":true},
  "targets":{"pve_nodes":[{"name","addr"}],"ssh_hosts":[{"name","kind":"vps","addr"}],"unraid":[{"name","addr","docker":"local"|"ssh"}],
             "libvirt":{"host","addr","map":{…},"note":{"VM name":"why"}}},
@@ -167,5 +167,8 @@ Tools: `status`, `list_updates`, `get_update`, `list_targets`, `get_target`, `fi
 approves, rejects or starts an update. What the AI reads (host names, versions, open CVEs) goes to its provider.
 `claude mcp add --transport http patchwarden http://<host>:8080/mcp --header "Authorization: Bearer <token>"`
 
-## Legacy Hermes API (unchanged, Bearer token + IP allow-list)
+## Hermes API (Bearer token + IP allow-list)
 `GET /health /report /list /detail?q= /status /items /queue /inventory`, `POST /decide /scan`.
+`GET /alerts` → text of everything that must not wait for the daily report, empty = nothing; **reading it takes it**.
+  Night run stopped, a scheduled job that broke off, disk problem (checked every 30 min by really writing a file;
+  `min_free_gb`), and new CVEs on unchanged software (known exploited, or critical with a fix; not 22:00–07:00).

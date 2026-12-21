@@ -283,6 +283,7 @@ T = {
     "Leschten Unraid-Start": {"de": "Spätester Unraid-Start", "fr": "Démarrage Unraid au plus tard", "en": "Latest Unraid start"},
     "Stabil Zäit": {"de": "Stabilzeit", "fr": "Durée de stabilité", "en": "Stability period"},
     "Rollback-Deeg": {"de": "Rollback-Tage", "fr": "Jours de rollback", "en": "Rollback days"},
+    "Fräi Plaz": {"de": "Freier Speicher", "fr": "Espace libre", "en": "Free space"},
     "Rapport": {"de": "Bericht", "fr": "Rapport", "en": "Report"},
     "Sessioun": {"de": "Sitzung", "fr": "Session", "en": "Session"},
     # --- dashboard "Opgepasst"
@@ -403,6 +404,14 @@ PHRASES = {
     "Nei Versiounen androen": ("Neue Versionen eintragen", "Enregistrement des nouvelles versions",
                                "Recording the new versions"),
     "Software-Lëscht feelt": ("Softwareliste fehlt", "liste de logiciels manquante", "software list is missing"),
+    "Späicherplaz": ("Speicherplatz", "Espace disque", "Disk space"),
+    "Keng Plaz": ("Kein Speicherplatz", "Pas d'espace disque", "No disk space"),
+    "Keng Plaz op": ("Kein Speicherplatz auf", "Pas d'espace disque sur", "No disk space on"),
+    "keng nei Datei méiglech": ("keine neue Datei möglich", "aucun nouveau fichier possible", "no new file possible"),
+    "nëmmen": ("nur", "seulement", "only"),
+    "GB fräi": ("GB frei", "Go libres", "GB free"),
+    "GB néideg": ("GB nötig", "Go nécessaires", "GB needed"),
+    "näischt méi ugefaangen": ("nichts mehr angefangen", "plus rien n'a été commencé", "nothing more was started"),
     "waart": ("wartet", "en attente", "waiting"),
     # results: containers
     "Container feelt": ("Container fehlt", "conteneur manquant", "container is missing"),

@@ -821,11 +821,13 @@ def scan():
         c = conf()
         targets, skipped = collect()
         dbver = trivy_db_update()
+        before = (jload("inventory.json", {}).get("targets") or [], jload("kev.json", {}))
         kev = load_kev()
         add_vulns(targets, dbver, c.get("max_image_bytes", 20 * 2**30))
         items = make_items(targets, kev)
         mark_manual(items)
         save_inventory(targets, skipped, dbver, kev, scanned=True)
+        _alert_cves(before[0], targets, before[1], kev)
         with DB:
             merge_items(items, _unsure(targets), {t["id"] for t in targets})
         try:
@@ -843,6 +845,14 @@ def scan():
         SCANNING.clear()
         LOCK.release()
         emit("state")
+
+
+def _alert_cves(*a):
+    import alerts
+    try:
+        alerts.new_cves(*a)
+    except Exception as e:   # never lose a scan because of its message
+        log("alert cves", traceback.format_exc(), e)
 
 
 def _unsure(targets):
@@ -885,6 +895,7 @@ def rematch():
         targets = inv.get("targets") or []
         if not targets or (not new_feeds and dbver == inv.get("db") and set(kev) == set(old_kev)):
             return False
+        before = [dict(t) for t in targets]
         for t in targets:
             if not t.get("sbom"):
                 continue
@@ -895,6 +906,7 @@ def rematch():
         feeds.add_epss(targets)
         items = make_items(targets, kev)
         save_inventory(targets, inv.get("skipped", []), dbver, kev)
+        _alert_cves(before, targets, old_kev, kev)
         with DB:   # same targets, same offers: only the urgency of the items can change
             merge_items(items, {t["id"] for t in targets})
         emit("changed", {"what": "inventory"})
@@ -1075,8 +1087,11 @@ def scheduler():
                 while LOCK.locked() and night.window_open(conf(), when):
                     time.sleep(20)  # an update started on the web page is still running
                 log("night", night.night())
-        except Exception:
+        except Exception as e:
             log(job + " failed", traceback.format_exc())
+            import alerts
+            what = {"scan": "De Scan", "night": "Den Nuetslaf", "rematch": "D'Sich no neie Lücken"}[job]
+            alerts.add("job:" + job, f"🆘 *Patchwarden*: {what} ass ofgebrach: {str(e)[:200]}")
         time.sleep(61)  # never twice in the same minute
 
 

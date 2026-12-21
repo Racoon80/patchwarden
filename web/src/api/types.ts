@@ -372,7 +372,7 @@ export interface Settings {
     night_unraid_last_start: string;
     night_run_enabled: boolean;
   };
-  run: { stable_seconds: number; rollback_keep_days: number; max_image_gb: number; night_exclude: string[] };
+  run: { stable_seconds: number; rollback_keep_days: number; min_free_gb: number; max_image_gb: number; night_exclude: string[] };
   report: { enabled: boolean; time: string; only_new: boolean };
   targets: { pve_nodes: NamedAddr[]; ssh_hosts: SshHost[]; unraid: UnraidHost[]; libvirt: LibvirtSettings };
   api: { clients: string[]; token_set: boolean };

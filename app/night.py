@@ -445,7 +445,12 @@ def night(dry=False, only=None, ids=None, origin="night"):
             queue = [i for i in queue if i["num"] in only]
         if ids is not None:
             queue = [i for i in queue if i["id"] in ids]
+        import alerts
         for pos, item in enumerate(queue):
+            bad = None if dry else alerts.check_data()
+            if bad:   # nothing could be saved any more, not even what was done
+                rec["stopped"] = f"Keng Plaz: {bad} – näischt méi ugefaangen"
+                break
             with pw.DB:  # taken back on the web page or by chat in the meantime?
                 cur = pw.jload("items.json", {"items": {}})["items"].get(item["id"])
                 if not cur or cur["status"] != "queued":
@@ -461,6 +466,9 @@ def night(dry=False, only=None, ids=None, origin="night"):
                 rec["skipped"].append({"num": item["num"], "name": item["name"], "why": "Zäitfënster eriwwer"})
                 continue
             try:
+                bad = alerts.check_host(host_addr(item["host"])) if item["kind"] in ("docker", "unraid") and not dry else None
+                if bad:
+                    raise Refused(f"Keng Plaz op {item['host']}: {bad}")
                 if item["kind"] == "docker":
                     r = run_item(item, dry)
                 elif item["kind"] == "unraid":
@@ -525,6 +533,10 @@ def night(dry=False, only=None, ids=None, origin="night"):
         pw.LOCK.release()
         pw.emit("progress")
         pw.emit("state")
+    if rec.get("stopped") and origin == "night" and not dry:   # before saving: that may be what fails
+        import alerts
+        alerts.add("night", "🆘 *Nuetslaf gestoppt*: " + rec["stopped"] + "".join(
+            f"\n{r.get('error') or r.get('why') or ''}" for r in rec["results"] if r["result"] == "broken"))
     if not dry:
         os.makedirs(os.path.join(pw.DATA, "nights"), exist_ok=True)
         rec["file"] = os.path.join("nights", started.strftime("%Y%m%d-%H%M") + ".json")

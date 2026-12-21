@@ -648,5 +648,7 @@ const d: Record<string, string> = {
   "ofgelaf": "ended",
   "Programm": "Program",
   "Sécherheets-Updates bis": "Security updates until",
+  "Fräi Plaz op d'mannst (GB)": "Minimum free space (GB)",
+  "Bei manner fänkt keen Update un, an du kriss en Alarm. Méi wéi „Minimum free space“ am Unraid huelen.": "Below this no update starts and you get an alert. Choose more than “Minimum free space” in Unraid.",
 };
 export default d;

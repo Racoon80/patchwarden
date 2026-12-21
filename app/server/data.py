@@ -267,6 +267,9 @@ def dashboard(runner_waiting):
             att.append({"level": "warn", "text": msg("Leschte Laf: {failed} Feeler, {rolledback} zréckgerullt",
                                                       failed=r["failed"], rolledback=r["rolledback"]),
                         "link": f"/runs/{r['file']}"})
+    import alerts
+    for name, bad in list(alerts.DISK.items()):
+        att.append({"level": "error", "text": f"Späicherplaz {name}: {bad}", "link": "/settings/run"})
     crit = [i for i in by("open") if i["level"] >= 4 and not i.get("manual")]
     if crit:
         att.append({"level": "error", "text": msg("{n} dréngend Updates waarden op eng Decisioun", n=len(crit)),

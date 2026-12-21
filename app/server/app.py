@@ -25,7 +25,7 @@ STARTED = time.time()
 READONLY = os.environ.get("PW_READONLY") == "1"   # local tests: never scan, never patch, no scheduler
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
-LEGACY_GET = {"/health", "/report", "/list", "/detail", "/status", "/items", "/queue", "/inventory"}
+LEGACY_GET = {"/health", "/report", "/list", "/detail", "/status", "/items", "/queue", "/inventory", "/alerts"}
 LEGACY_POST = {"/decide", "/scan"}
 
 app = FastAPI(title="Patchwarden", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
@@ -197,6 +197,9 @@ def housekeeping():
             pw.recheck_manual()
         except Exception as e:
             pw.log("housekeeping", e)
+        if not READONLY:
+            import alerts
+            alerts.watch_disk()
         time.sleep(1800)
 
 
@@ -842,6 +845,9 @@ async def legacy_get(request: Request, path):
         if not (pw.conf().get("report") or {}).get("enabled", True):
             return PlainTextResponse("")
         return PlainTextResponse(await off(ov.overview, q.get("new") == "1", True))
+    if path == "/alerts":
+        import alerts
+        return PlainTextResponse(await off(alerts.take))
     if path == "/list":
         return PlainTextResponse(await off(ov.overview))
     if path == "/detail":

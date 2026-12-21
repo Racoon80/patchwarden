@@ -87,6 +87,8 @@ The OIDC client secret is entered on the Settings page and stored in `data/secre
 | `night_pve_last_start`, `night_unraid_last_start` | last start for Proxmox nodes / Unraid OS (they take longer) |
 | `stable_seconds` | how long a container must stay healthy after an update |
 | `rollback_keep_days` | how long rollback images and snapshots are kept |
+| `min_free_gb` | no update starts with less free space (default 50); on Unraid choose more than the share's "Minimum free space" |
+| `rematch_hours` | how often the stored software lists are matched against new CVEs (default 6) |
 | `night_exclude` | container names never updated automatically (default `["patchwarden"]`) |
 | `backup_store_containers` | containers the backup itself depends on (your S3 store): never stopped for a backup |
 | `max_image_bytes`, `backup_max_bytes` | refuse images / backups above this size |
