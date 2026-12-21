@@ -319,6 +319,16 @@ def ha_services(addr):
     return ms.get("service_status") or {}
 
 
+def ha_quiet(addr):
+    """Cluster healthy and no HA service on the move: twice in a row, a move back starts with a delay."""
+    for n in (1, 2):
+        if cluster_ok(addr) or any(v.get("state") not in ("started", "stopped") for v in ha_services(addr).values()):
+            return False
+        if n == 1:
+            time.sleep(20)
+    return True
+
+
 def kernel_pending(addr):
     """True when a newer PVE kernel than the running one is installed."""
     out = pw.ssh(addr, "uname -r; ls /boot/vmlinuz-*-pve 2>/dev/null | sed 's#.*/vmlinuz-##' | sort -V | tail -1", 30)
@@ -402,10 +412,17 @@ def left_stopped(pins, paused):
 
 def run_pve(item, dry, night_rec):
     node = item["target"].split(":", 1)[1]
-    if any(r.get("mode") == "pve-node" and r.get("result") not in ("dry-run",) for r in night_rec.get("results", [])):
+    earlier = [r for r in night_rec.get("results", []) if r.get("mode") == "pve-node" and r.get("result") != "dry-run"]
+    if earlier and night_rec.get("origin") != "web":
         raise Refused("nëmmen ee PVE-Node pro Nuecht – déi nächst Nuecht")
+    if any(r.get("result") != "done" for r in earlier):
+        raise Refused("de PVE-Node virdrun huet net geklappt – als éischt deen nokucken")
     addr = nodes()[node]
     other = peer(exclude=node)
+    if earlier:   # started by a person: one after the other, the next one only when the services have settled again
+        pw.step("Waarden, bis de Cluster roueg ass")
+        if not wait_until(lambda: ha_quiet(other) or None, 900):
+            raise Refused("HA-Servicer sinn nach um Réckelen – méi spéit nach eng Kéier")
     why = cluster_ok(other)
     if why:
         raise Refused("Cluster net gesond: " + why)

@@ -110,7 +110,8 @@ def act(action, ids, user, until=None, note=None):
         if d <= _dt.date.today():
             return False, "Den Datum muss an der Zukunft leien.", 0, 0
         until = d.isoformat()
-    src = {"now": ("open", "queued", "snoozed"), "night": ("open", "snoozed"), "reject": ("open", "queued", "snoozed"),
+    src = {"now": ("open", "queued", "snoozed", "failed"), "night": ("open", "snoozed", "failed"),
+           "reject": ("open", "queued", "snoozed", "failed"),
            "undo": ("queued", "rejected", "snoozed", "failed"), "snooze": ("open", "queued")}
     dst = {"now": "queued", "night": "queued", "reject": "rejected", "undo": "open", "snooze": "snoozed"}
     words = {"now": "elo maachen", "night": "fir d'Nuecht", "reject": "net maachen", "undo": "zréck op op",
@@ -120,7 +121,16 @@ def act(action, ids, user, until=None, note=None):
     with pw.DB:
         d = data.items_db()
         hit, gone = [], 0
+        old = set()   # failed ones that need nothing any more
+        if dst[action] == "queued":
+            failed = [d["items"][k] for k in ids if isinstance(k, str) and k in d["items"]
+                      and d["items"][k]["status"] == "failed"]
+            old = pw.settled(failed, d["items"], data.inventory().get("by_id") or {}) if failed else old
+            for k in old:
+                d["items"][k]["status"] = "gone"
         for k in ids:
+            if k in old:
+                continue
             i = d["items"].get(k) if isinstance(k, str) else None
             if not i or i["status"] not in src[action] or (dst[action] == "queued" and i.get("manual")):
                 gone += 1
@@ -144,6 +154,8 @@ def act(action, ids, user, until=None, note=None):
     pw.emit("changed", {"what": "items"})
     if action == "now" and hit:
         RUN.add([i["id"] for i in hit])
+    if old and not hit and not gone:
+        return True, msg("Näischt ze maachen: {n} schonn erleedegt, ewechgeholl.", n=len(old)), len(old), 0
     if not hit:
         return False, "D'Lëscht huet sech geännert. Kuck nach eng Kéier.", 0, gone
     text = msg("{n} Updates: {what}.", n=len(hit), what=words[action])

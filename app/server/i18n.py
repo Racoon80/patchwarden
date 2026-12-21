@@ -219,6 +219,9 @@ T = {
         "en": "The list has changed. Please check again."},
     "{n} Updates: {what}.": {"de": "{n} Updates: {what}.", "fr": "{n} mises à jour : {what}.",
                              "en": "{n} updates: {what}."},
+    "Näischt ze maachen: {n} schonn erleedegt, ewechgeholl.": {
+        "de": "Nichts zu tun: {n} schon erledigt, entfernt.", "fr": "Rien à faire : {n} déjà réglé(s), retiré(s).",
+        "en": "Nothing to do: {n} already settled, removed."},
     " {n} hu sech geännert a goufen net matgeholl.": {
         "de": " {n} haben sich geändert und wurden nicht übernommen.",
         "fr": " {n} ont changé et n'ont pas été prises en compte.",
@@ -373,6 +376,14 @@ PHRASES = {
                                            "la mise à jour supprimerait des paquets", "the update would remove packages"),
     "onbekannte VPS": ("unbekannter VPS", "VPS inconnu", "unknown VPS"),
     "onbekannten Unraid": ("unbekannter Unraid", "Unraid inconnu", "unknown Unraid"),
+    "de PVE-Node virdrun huet net geklappt – als éischt deen nokucken": (
+        "beim PVE-Node davor hat es nicht geklappt – erst den prüfen", "le nœud PVE précédent a échoué – le vérifier d'abord",
+        "the PVE node before it failed – check that one first"),
+    "HA-Servicer sinn nach um Réckelen – méi spéit nach eng Kéier": (
+        "HA-Dienste ziehen noch um – später noch einmal", "des services HA migrent encore – réessayer plus tard",
+        "HA services are still moving – try again later"),
+    "Waarden, bis de Cluster roueg ass": ("Warten, bis der Cluster ruhig ist", "Attente que le cluster soit stable",
+                                          "Waiting for the cluster to settle"),
     "nëmmen ee PVE-Node pro Nuecht – déi nächst Nuecht": (
         "nur ein PVE-Node pro Nacht – nächste Nacht", "un seul nœud PVE par nuit – la nuit prochaine",
         "only one PVE node per night – next night"),

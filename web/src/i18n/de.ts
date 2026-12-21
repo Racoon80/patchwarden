@@ -105,7 +105,7 @@ const d: Record<string, string> = {
   "Dësen Token gëtt just elo gewisen. Kopéier en an d'Hermes-Konfiguratioun.": "Dieser Token wird nur jetzt angezeigt. Kopiere ihn in die Hermes-Konfiguration.",
   "Ech hunn en": "Ich habe ihn",
   "Ee Node pro Laf; d'VMs a Container réckelen virum Neistart op déi aner.": "Ein Node pro Lauf; VMs und Container ziehen vor dem Neustart auf die anderen um.",
-  "Elo kënnt just een drun, déi aner bleiwe fir d'Nuecht.": "Jetzt ist nur einer dran, die anderen bleiben für die Nacht.",
+  "Si kommen een nom aneren drun; geet bei engem eppes schif, gëtt gestoppt.": "Sie kommen nacheinander dran; geht bei einem etwas schief, wird gestoppt.",
   "Elo maachen": "Jetzt ausführen",
   "Elo scannen": "Jetzt scannen",
   "Enter oder Komma fir derbäizesetzen.": "Enter oder Komma zum Hinzufügen.",

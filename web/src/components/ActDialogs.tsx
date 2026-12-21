@@ -61,7 +61,7 @@ function nowWarnings(items: Item[]): { text: string; warn: boolean }[] {
   const pve = of("pve-node");
   if (pve.length)
     out.push({
-      text: t("Proxmox: de Server start nei, seng Servicer réckelen op déi aner.") + (pve.length > 1 ? " " + t("Elo kënnt just een drun, déi aner bleiwe fir d'Nuecht.") : ""),
+      text: t("Proxmox: de Server start nei, seng Servicer réckelen op déi aner.") + (pve.length > 1 ? " " + t("Si kommen een nom aneren drun; geet bei engem eppes schif, gëtt gestoppt.") : ""),
       warn: true,
     });
   for (const a of of("unraid"))

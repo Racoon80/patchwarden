@@ -977,11 +977,28 @@ def refresh(ids):
 
 # ---------------------------------------------------------------- items, decisions, queue
 
+def superseded(item, items):
+    """Is there a newer item for the same target, waiting or done?"""
+    return any(i["target"] == item["target"] and i["id"] != item["id"] and i["status"] in ("open", "queued", "snoozed", "done")
+               and i.get("created", "") > item.get("created", "") for i in items.values())
+
+
+def settled(failed, items, targets):
+    """IDs of the failed items that have nothing left to do: replaced by a newer item, or their target is up to date."""
+    out = set()
+    for i in failed:
+        t = targets.get(i["target"])
+        known = t and i["kind"] != "unraid" and not t.get("registry_error") and not t.get("no_status")
+        if superseded(i, items) or (known and not t.get("update_available" if i["kind"] == "docker" else "upgradable")):
+            out.add(i["id"])
+    return out
+
+
 def merge_items(new, unsure=(), collected=()):
     """Keep decisions. An open item whose offer changed is replaced (new ID, keeps its number).
     unsure = targets whose registry did not answer: their open item stays.
     collected = targets that were really looked at: an approved item without an offer any more is closed
-    (a failed one stays: a person has to look at it).
+    (a failed one stays for a day, so that a person sees it, unless a newer item took its place).
     A server that did not answer is not in there, so its approval stays.
     Rejected IDs are never offered again; a new version gives a new ID and is offered again."""
     db = jload("items.json", {"items": {}, "next": 1})
@@ -1022,6 +1039,13 @@ def merge_items(new, unsure=(), collected=()):
             log("not on offer any more", i["num"], i["name"])
             i["status"] = "gone"
             i.pop("night_note", None)
+    offered = {it["id"] for it in new}
+    day_ago = (dt.datetime.now() - dt.timedelta(days=1)).isoformat()
+    for k, i in items.items():
+        if i["status"] == "failed" and k not in offered and i["target"] in collected and i["target"] not in unsure \
+                and ((i.get("decided_run") or "") < day_ago or superseded(i, items)):
+            log("failed one is settled", i["num"], i["name"])
+            i["status"] = "gone"
     if not any(i["status"] in ("open", "queued", "snoozed") for i in items.values()):
         db["next"] = 1
     # forget closed items after 60 days, but keep rejected IDs so they are not offered again
