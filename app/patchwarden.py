@@ -44,6 +44,7 @@ TOKEN_FILE = os.path.join(SECRETS, "api.token")
 SSH_KEY = os.path.join(SECRETS, "id_ed25519")
 KNOWN_HOSTS = os.path.join(SECRETS, "known_hosts")
 DOCKER_SOCK = "/var/run/docker.sock"
+EUVD_URL = "https://euvdservices.enisa.europa.eu/api/kev/dump"
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 UA = "patchwarden/1.0 (private homelab patch report)"
 TZ_OFFSET_FALLBACK = 1
@@ -665,20 +666,32 @@ def add_vulns(targets, dbver, max_size, quick=False):
     each(lambda t: t.update(sbom=sw.record(t, max_size)))
     feeds.update(only_missing=quick)
     each(lambda t: t.update(vulns=sw.match(t["sbom"], dbver) + feeds.of(t["sbom"])))
+    feeds.add_epss(targets)
 
 
 def load_kev():
-    try:
-        req = urllib.request.Request(KEV_URL, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            j = json.load(r)
-        kev = {v["cveID"]: {"added": v.get("dateAdded"), "name": v.get("vulnerabilityName")}
-               for v in j.get("vulnerabilities", [])}
-        jsave("kev.json", kev)
-        return kev
-    except Exception as e:
-        log("KEV", e)
-        return jload("kev.json", {})
+    """CVEs that are known to be exploited: CISA (USA) and EUVD (EU). A source that does not answer keeps its last
+    entries."""
+    old = jload("kev.json", {})
+    kev = {}
+
+    def get(src, url, rows):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=60) as r:
+                new = rows(json.load(r))
+            if not new:
+                raise RuntimeError("empty list")
+        except Exception as e:
+            log("KEV", src, e)
+            new = {c: v for c, v in old.items() if v.get("src", "cisa") == src}
+        for c, v in new.items():
+            kev.setdefault(c, {**v, "src": src})
+    get("cisa", KEV_URL, lambda j: {v["cveID"]: {"added": v.get("dateAdded"), "name": v.get("vulnerabilityName")}
+                                    for v in j.get("vulnerabilities", [])})
+    get("euvd", EUVD_URL, lambda j: {v["cveId"]: {"added": v.get("dateAdded"), "name": None}
+                                     for v in j if (v.get("cveId") or "").startswith("CVE-")})
+    jsave("kev.json", kev)
+    return kev
 
 
 REBOOT_PKGS = re.compile(r"^(linux-image|pve-kernel|proxmox-kernel|linux-modules|systemd$|libc6$|libssl3|dbus$)")
@@ -738,9 +751,10 @@ def make_items(targets, kev):
                      "target": t["id"], "kind": t["kind"], "host": t["host"], "name": t["name"],
                      "level": level(fixable, kev),
                      "kev": sorted({v["cve"] for v in fixable if v["cve"] in kev}),
-                     "top": dedupe(sorted(fixable, key=lambda v: (-(v["cve"] in kev), -v["score"])))[:3],
+                     "top": dedupe(sorted(fixable, key=lambda v: (-(v["cve"] in kev), -v["score"], -(v.get("epss") or 0))))[:3],
                      "n_crit": sum(1 for v in fixable if v["severity"] == "CRITICAL"),
-                     "n_high": sum(1 for v in fixable if v["severity"] == "HIGH"), "n_fix": len(fixable)})
+                     "n_high": sum(1 for v in fixable if v["severity"] == "HIGH"), "n_fix": len(fixable),
+                     "epss": max((v.get("epss") or 0 for v in fixable), default=0)})
         items.append(item)
     return items
 
@@ -878,6 +892,7 @@ def rematch():
                 t["vulns"] = sw.match(t["sbom"], dbver) + feeds.of(t["sbom"])
             except Exception as e:   # the old answer stays
                 log("rematch", t["id"], e)
+        feeds.add_epss(targets)
         items = make_items(targets, kev)
         save_inventory(targets, inv.get("skipped", []), dbver, kev)
         with DB:   # same targets, same offers: only the urgency of the items can change
@@ -955,7 +970,7 @@ def merge_items(new, unsure=(), collected=()):
                 old.update(status="open", num=db["next"])
                 db["next"] += 1
             if old["status"] in ("open", "queued", "snoozed"):
-                for k in ("level", "kev", "top", "n_crit", "n_high", "n_fix", "what", "reboot", "packages", "manual"):
+                for k in ("level", "epss", "kev", "top", "n_crit", "n_high", "n_fix", "what", "reboot", "packages", "manual"):
                     if k in it:
                         old[k] = it[k]
             continue

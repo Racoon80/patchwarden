@@ -448,6 +448,12 @@ async def vulns(severity: str = "", fixable: int = 0, kev: int = 0, q: str = "",
     return await off(data.vulns, severity, bool(fixable), bool(kev), q)
 
 
+@app.get("/api/eol")
+async def eol(u=Depends(viewer)):
+    import feeds
+    return await off(feeds.eol)
+
+
 @app.get("/api/software")
 async def software(name: str = "", version: str = "", u=Depends(viewer)):
     import software as sw

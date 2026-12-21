@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useVulns } from "../api/hooks";
 import type { CveRow, Severity } from "../api/types";
 import { PageHeader } from "../components/Layout";
-import { Badge, Empty, ErrorBox, KevBadge, Loading, Pager, SearchInput, SeverityBadge, usePaged } from "../components/ui";
+import { Badge, Empty, EpssBadge, ErrorBox, KevBadge, Loading, Pager, SearchInput, SeverityBadge, usePaged } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { SEVERITY, nvd } from "../lib/labels";
 import { num } from "../lib/format";
@@ -134,6 +134,7 @@ function CveRowView({ r, open, onFlip }: { r: CveRow; open: boolean; onFlip: () 
           <div className="row" style={{ gap: 4 }}>
             <SeverityBadge severity={r.severity} score={r.score} />
             {r.kev && <KevBadge />}
+            <EpssBadge value={r.epss} />
           </div>
         </td>
         <td>

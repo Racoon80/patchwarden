@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { PackageUpgrade, Severity, Vuln } from "../api/types";
-import { KevBadge, Pager, SearchInput, Segmented, SeverityBadge, usePaged, Empty } from "./ui";
+import { EpssBadge, KevBadge, Pager, SearchInput, Segmented, SeverityBadge, usePaged, Empty } from "./ui";
 import { Icon } from "./Icon";
 import { nvd, sevOf } from "../lib/labels";
 import { num } from "../lib/format";
@@ -29,6 +29,7 @@ export function VulnTable({ vulns, pageSize = 50, showFixFilter = true }: { vuln
           Number(!!b.kev) - Number(!!a.kev) ||
           SEV_ORDER.indexOf(sevOf(a.severity)) - SEV_ORDER.indexOf(sevOf(b.severity)) ||
           (b.score ?? 0) - (a.score ?? 0) ||
+          (b.epss ?? 0) - (a.epss ?? 0) ||
           a.cve.localeCompare(b.cve),
       );
   }, [vulns, q, sev, fix]);
@@ -82,6 +83,7 @@ export function VulnTable({ vulns, pageSize = 50, showFixFilter = true }: { vuln
                   <div className="row" style={{ gap: 4 }}>
                     <SeverityBadge severity={v.severity} score={v.score} />
                     {v.kev && <KevBadge />}
+                    <EpssBadge value={v.epss} />
                   </div>
                 </td>
                 <td>

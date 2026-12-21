@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState, type KeyboardEvent } from "reac
 import { useItems } from "../api/hooks";
 import type { ActAction, Item, ItemStatus, Level, TargetKind } from "../api/types";
 import { PageHeader } from "../components/Layout";
-import { Badge, Button, Checkbox, Empty, ErrorBox, IconButton, KevBadge, LevelBadge, Loading, SearchInput, Select, Tabs } from "../components/ui";
+import { Badge, Button, Checkbox, Empty, EpssBadge, ErrorBox, IconButton, KevBadge, LevelBadge, Loading, SearchInput, Select, Tabs } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { ActDialog, ACTIONS_FOR, canDo, useActRunner, type DialogKind } from "../components/ActDialogs";
 import { ItemDrawer, statusTone } from "../components/ItemDrawer";
@@ -40,6 +40,7 @@ interface Group {
   high: number;
   fix: number;
   kev: boolean;
+  epss: number;
   reboot: boolean;
   manual: boolean;
   hosts: string[];
@@ -64,12 +65,13 @@ function groupItems(items: Item[]): Group[] {
         high: list.reduce((s, i) => s + i.n_high, 0),
         fix: list.reduce((s, i) => s + i.n_fix, 0),
         kev: list.some((i) => i.kev.length > 0),
+        epss: Math.max(...list.map((i) => i.epss ?? 0)),
         reboot: list.some((i) => i.reboot),
         manual: list.every((i) => !!i.manual),
         hosts: [...new Set(list.map((i) => i.host))],
       };
     })
-    .sort((a, b) => Number(b.kev) - Number(a.kev) || b.level - a.level || b.crit - a.crit || b.high - a.high || a.app.localeCompare(b.app));
+    .sort((a, b) => Number(b.kev) - Number(a.kev) || b.level - a.level || b.epss - a.epss || b.crit - a.crit || b.high - a.high || a.app.localeCompare(b.app));
 }
 
 export function UpdatesPage() {
@@ -314,6 +316,7 @@ export function UpdatesPage() {
                         <td>
                           <div className="row wrap" style={{ gap: 4 }}>
                             {g.kev && <KevBadge />}
+                            <EpssBadge value={g.epss} />
                             {g.reboot && <RebootBadge />}
                             {g.manual && <ManualBadge text={t("All Deeler vun Hand")} />}
                           </div>
@@ -436,6 +439,7 @@ function ItemRow({
       <td>
         <div className="row wrap" style={{ gap: 4 }}>
           {it.kev.length > 0 && <KevBadge title={it.kev.join(", ")} />}
+          <EpssBadge value={it.epss} />
           {it.reboot && <RebootBadge />}
           {it.manual && <ManualBadge text={it.manual} />}
           {it.night_note && (

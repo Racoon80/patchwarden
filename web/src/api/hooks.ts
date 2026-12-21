@@ -5,6 +5,7 @@ import type {
   ActBody,
   HostKey,
   HostKeyScan,
+  EolRow,
   McpToken,
   SshKey,
   SshKeyCreated,
@@ -49,6 +50,7 @@ export const keys = {
   target: (id: string) => ["target", id] as const,
   vulns: (p: string) => ["vulns", p] as const,
   software: (p: string) => ["software", p] as const,
+  eol: ["software", "eol"] as const,
   runs: ["runs"] as const,
   run: (file: string) => ["run", file] as const,
   backups: ["backups"] as const,
@@ -149,6 +151,8 @@ export const useVulns = (f: VulnFilter) => {
   const p = qs({ severity: f.severity.join(","), fixable: f.fixable ? 1 : null, kev: f.kev ? 1 : null, q: f.q.trim() });
   return useQuery({ queryKey: keys.vulns(p), queryFn: () => api.get<CveRow[]>("/vulns" + p), staleTime: 60_000, placeholderData: (prev) => prev });
 };
+
+export const useEol = () => useQuery({ queryKey: keys.eol, queryFn: () => api.get<EolRow[]>("/eol"), staleTime: 60_000 });
 
 /** "php 8.2" -> name php, version 8.2 (the last word counts as version when it starts with a digit). */
 export const useSoftware = (text: string) => {

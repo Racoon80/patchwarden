@@ -290,6 +290,10 @@ T = {
         "de": "Letzter Lauf: {failed} Fehler, {rolledback} zurückgerollt",
         "fr": "Dernière exécution : {failed} erreurs, {rolledback} restaurées (rollback)",
         "en": "Last run: {failed} failed, {rolledback} rolled back"},
+    "{n} Programmversioune kréien keng Sécherheets-Updates méi": {
+        "de": "{n} Programmversionen bekommen keine Sicherheitsupdates mehr",
+        "fr": "{n} versions de programmes ne reçoivent plus de mises à jour de sécurité",
+        "en": "{n} program versions no longer get security updates"},
     "{n} dréngend Updates waarden op eng Decisioun": {
         "de": "{n} dringende Updates warten auf eine Entscheidung",
         "fr": "{n} mises à jour urgentes attendent une décision",

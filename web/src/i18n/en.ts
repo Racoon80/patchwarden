@@ -160,7 +160,6 @@ const d: Record<string, string> = {
   "Gréisst": "Size",
   "Gëllen direkt nom Späicheren. Geheimnisser ginn ni erëm ugewisen.": "Apply right after saving. Secrets are never shown again.",
   "Gëllt an dësem Browser.": "Applies to this browser.",
-  "Gëtt aktiv ausgenotzt (CISA KEV)": "Actively exploited (CISA KEV)",
   "Gëtt d'Nuecht gemaach.": "Will run tonight.",
   "Gëtt gelueden": "Loading",
   "Gëtt gepréift …": "Checking …",
@@ -629,7 +628,6 @@ const d: Record<string, string> = {
   "{n} Fonnter op {m} Ziler": "{n} matches on {m} targets",
   "Wien huet wéi eng Versioun?": "Who runs which version?",
   "Programm a Versioun, z. B. php 8.2": "Program and version, e.g. php 8.2",
-  "Gëff e Programm an": "Enter a program",
   "Kee Zil huet dat": "No target has it",
   "Vum Image selwer uginn. CVEn dofir kommen vun OSV an NVD.": "Stated by the image itself. Its CVEs come from OSV and NVD.",
   "Fonnter": "matches",
@@ -644,5 +642,11 @@ const d: Record<string, string> = {
   "Dës KI kënnt direkt net méi un de Patchwarden.": "This AI loses access to Patchwarden immediately.",
   "Neien KI-Token": "New AI token",
   "Fir Claude Code:": "For Claude Code:",
+  "Wahrscheinlechkeet, datt déi Lück an den nächsten 30 Deeg ugegraff gëtt (EPSS)": "Chance that this vulnerability is attacked within the next 30 days (EPSS)",
+  "Gëtt aktiv ausgenotzt (CISA KEV oder EUVD)": "Actively exploited (CISA KEV or EUVD)",
+  "All Programmer kréien nach Sécherheets-Updates": "All programs still get security updates",
+  "ofgelaf": "ended",
+  "Programm": "Program",
+  "Sécherheets-Updates bis": "Security updates until",
 };
 export default d;

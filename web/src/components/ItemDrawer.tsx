@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { useItem } from "../api/hooks";
 import type { Item } from "../api/types";
 import { Drawer } from "./Overlay";
-import { Alert, Badge, Button, ErrorBox, KevBadge, LevelBadge, Loading } from "./ui";
+import { Alert, Badge, Button, EpssBadge, ErrorBox, KevBadge, LevelBadge, Loading } from "./ui";
 import { PackageTable, VulnTable } from "./VulnTable";
 import { ACTIONS_FOR, canDo, type DialogKind, useActRunner } from "./ActDialogs";
 import { useCan } from "../lib/auth";
@@ -67,6 +67,7 @@ export function ItemDrawer({ id, onClose, onDialog }: { id: string | null; onClo
             <LevelBadge level={it.level} />
             <Badge tone={statusTone(it.status)}>{STATUS[it.status]}</Badge>
             {it.kev.length > 0 && <KevBadge />}
+            <EpssBadge value={it.epss} />
             {it.reboot && (
               <Badge tone="warn" icon="reboot">
                 {t("Neistart")}

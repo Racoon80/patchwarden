@@ -105,6 +105,7 @@ export interface Vuln {
   fixed: string;
   title: string;
   kev?: boolean;
+  epss?: number;
 }
 export interface PackageUpgrade {
   pkg: string;
@@ -124,6 +125,7 @@ export interface Item {
   action: ItemAction;
   what: string;
   level: Level;
+  epss?: number | null;
   n_crit: number;
   n_high: number;
   n_fix: number;
@@ -234,6 +236,7 @@ export interface CveRow {
   score: number | null;
   title: string;
   kev: boolean;
+  epss?: number;
   fixable: boolean;
   targets: CveTarget[];
   count: number;
@@ -245,6 +248,16 @@ export interface McpToken {
   name: string;
   created: IsoLocal;
   last_used: IsoLocal | null;
+}
+
+/** A program version without security fixes (ended) or soon without (GET /api/eol). */
+export interface EolRow {
+  program: string;
+  cycle: string;
+  until: string | null;
+  type: string;
+  ended: boolean;
+  targets: { id: string; name: string; host: string; version: string }[];
 }
 
 /** One installed package on one target (GET /api/software). type "env" = program version named by the image itself. */

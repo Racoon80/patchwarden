@@ -44,7 +44,7 @@ def status(a):
 
 def list_updates(a):
     want = a.get("status") or ["open", "queued", "failed"]
-    rows = [{k: i.get(k) for k in ("id", "num", "status", "kind", "host", "name", "app", "what", "level", "kev", "n_crit",
+    rows = [{k: i.get(k) for k in ("id", "num", "status", "kind", "host", "name", "app", "what", "level", "epss", "kev", "n_crit",
                                    "n_high", "n_fix", "reboot", "manual", "night_note", "created", "last_run")}
             for i in data.items(want)]
     return _cut(rows, a.get("limit", 50))
@@ -73,6 +73,11 @@ def get_target(a):
 def find_software(a):
     import software as sw
     return _cut(sw.find(a["name"], a.get("version", "")), a.get("limit", 50))
+
+
+def list_eol(a):
+    import feeds
+    return _cut([dict(r, targets=r["targets"][:20], target_count=len(r["targets"])) for r in feeds.eol()], a.get("limit", 50))
 
 
 def list_cves(a):
@@ -113,7 +118,8 @@ TOOLS = {t["spec"]["name"]: t for t in (
     _tool(status, "Status", "Overview: open, approved and critical updates, what needs attention, last and next scan and "
                             "night run, an update that is running right now."),
     _tool(list_updates, "List updates", "Updates by status (default: open, queued, failed), most urgent first. "
-          "level 4 = critical, 3 = high. `manual` says why the night run cannot do it.",
+          "level 4 = critical, 3 = high; epss (0-1) = how likely an attack is within 30 days. "
+          "`manual` says why the night run cannot do it.",
           {"status": {"type": "array", "items": {"type": "string", "enum": STATUS}, "maxItems": 8}, "limit": LIMIT}),
     _tool(get_update, "One update", "Details of an update: CVEs it closes, packages, history, result of the last run.",
           {"id": _s("id from list_updates")}, ["id"]),
@@ -126,7 +132,10 @@ TOOLS = {t["spec"]["name"]: t for t in (
           "starting with `version` (8.2 finds 8.2.7, not 8.20).",
           {"name": _s("part of the package name, e.g. php", minLength=2), "version": _s("e.g. 8.2"), "limit": LIMIT},
           ["name"]),
-    _tool(list_cves, "List CVEs", "CVEs found here and the targets they affect. kev = known to be exploited (CISA).",
+    _tool(list_eol, "End of support", "Program and distribution versions here that get no security fixes any more "
+          "(ended) or not for longer than 90 days, with the targets that run them.", {"limit": LIMIT}),
+    _tool(list_cves, "List CVEs", "CVEs found here and the targets they affect. kev = known to be exploited (CISA, EUVD), epss (0-1) = how "
+          "likely an attack is within 30 days.",
           {"severity": {"type": "array", "items": {"type": "string", "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"]},
                         "maxItems": 4},
            "fixable": {"type": "boolean", "description": "only with a fixed version"},

@@ -160,7 +160,6 @@ const d: Record<string, string> = {
   "Gréisst": "Größe",
   "Gëllen direkt nom Späicheren. Geheimnisser ginn ni erëm ugewisen.": "Gelten sofort nach dem Speichern. Geheimnisse werden nie wieder angezeigt.",
   "Gëllt an dësem Browser.": "Gilt in diesem Browser.",
-  "Gëtt aktiv ausgenotzt (CISA KEV)": "Wird aktiv ausgenutzt (CISA KEV)",
   "Gëtt d'Nuecht gemaach.": "Wird in der Nacht gemacht.",
   "Gëtt gelueden": "Wird geladen",
   "Gëtt gepréift …": "Wird geprüft …",
@@ -629,7 +628,6 @@ const d: Record<string, string> = {
   "{n} Fonnter op {m} Ziler": "{n} Treffer auf {m} Zielen",
   "Wien huet wéi eng Versioun?": "Wer hat welche Version?",
   "Programm a Versioun, z. B. php 8.2": "Programm und Version, z. B. php 8.2",
-  "Gëff e Programm an": "Gib ein Programm ein",
   "Kee Zil huet dat": "Kein Ziel hat das",
   "Vum Image selwer uginn. CVEn dofir kommen vun OSV an NVD.": "Vom Image selbst angegeben. CVEs dafür kommen von OSV und NVD.",
   "Fonnter": "Treffer",
@@ -644,5 +642,11 @@ const d: Record<string, string> = {
   "Dës KI kënnt direkt net méi un de Patchwarden.": "Diese KI hat sofort keinen Zugriff mehr auf Patchwarden.",
   "Neien KI-Token": "Neuer KI-Token",
   "Fir Claude Code:": "Für Claude Code:",
+  "Wahrscheinlechkeet, datt déi Lück an den nächsten 30 Deeg ugegraff gëtt (EPSS)": "Wahrscheinlichkeit, dass diese Lücke in den nächsten 30 Tagen angegriffen wird (EPSS)",
+  "Gëtt aktiv ausgenotzt (CISA KEV oder EUVD)": "Wird aktiv ausgenutzt (CISA KEV oder EUVD)",
+  "All Programmer kréien nach Sécherheets-Updates": "Alle Programme bekommen noch Sicherheitsupdates",
+  "ofgelaf": "abgelaufen",
+  "Programm": "Programm",
+  "Sécherheets-Updates bis": "Sicherheitsupdates bis",
 };
 export default d;

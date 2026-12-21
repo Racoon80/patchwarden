@@ -305,6 +305,14 @@ export function mockApi(): Plugin {
     const { vulns_sample: _s, vulns_count: _c, vulns_total: _t, ...rest } = t;
     return { ...rest, ...invRow(t), vulns: db.targetVulns(t), upgradable: t.upgradable, items: db.items.filter((i) => i.target === id) };
   });
+  on("GET", "/eol", (req) => {
+    need(req, "viewer");
+    const some = db.targets.filter((x) => x.kind === "docker").slice(0, 9).map((x) => ({ id: x.id, name: x.name, host: x.host, version: "3.20.1" }));
+    return [
+      { program: "alpine", cycle: "3.20", until: "2026-04-01", type: "os", ended: true, targets: some },
+      { program: "php", cycle: "8.2", until: "2026-12-31", type: "env", ended: false, targets: some.slice(0, 1) },
+    ];
+  });
   on("GET", "/software", (req, _m, q) => {
     need(req, "viewer");
     const name = (q.get("name") ?? "").toLowerCase();

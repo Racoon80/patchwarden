@@ -91,6 +91,11 @@ Level: 4 🔴 critical (KEV or CVSS≥9 fixable) · 3 🟠 high · 2 🟡 other 
   (default 6) the stored lists are matched against the new CVE database and KEV list. After an update the new
   versions are stored right away.
 
+`GET /api/eol` (viewer) → `[{"program","cycle","until","type","ended","targets":[{"id","name","host","version"}]}]`:
+  versions without security fixes, or without them within 90 days (endoflife.date).
+`epss` (0–1) in updates and CVEs = chance of an attack within 30 days (FIRST EPSS, values under 1 % are 0).
+`kev` = known to be exploited according to CISA KEV or the EU's EUVD.
+
 ## Vulnerabilities (CVE view)
 `GET /api/vulns?severity=CRITICAL,HIGH&fixable=1&kev=0&q=` (viewer) →
 `[{"cve","severity","score","title","kev":bool,"fixable":bool,"targets":[{"id","name","host","pkg","installed","fixed"}],"count":n}]`

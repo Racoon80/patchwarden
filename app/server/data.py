@@ -84,7 +84,7 @@ def app_of(items):
 
 def item_out(i, labels, kev):
     o = {k: i.get(k) for k in ("id", "num", "status", "kind", "host", "name", "target", "action", "what", "level",
-                               "n_crit", "n_high", "n_fix", "reboot", "manual", "night_note", "created", "decided",
+                               "epss", "n_crit", "n_high", "n_fix", "reboot", "manual", "night_note", "created", "decided",
                                "decided_by", "via", "snooze_until", "note", "packages")}
     o["kev"] = i.get("kev") or []
     o["reboot"] = bool(i.get("reboot"))
@@ -106,7 +106,7 @@ def items(statuses=None):
     its = [i for i in d["items"].values() if not statuses or i["status"] in statuses]
     kev = inventory().get("kev") or set()
     labels = app_of(its)
-    return sorted((item_out(i, labels, kev) for i in its), key=lambda o: (-o["level"], o["app"].lower(), o["name"]))
+    return sorted((item_out(i, labels, kev) for i in its), key=lambda o: (-o["level"], -(o["epss"] or 0), o["app"].lower(), o["name"]))
 
 
 def item_detail(item_id):
@@ -174,7 +174,7 @@ def vulns(severity=None, fixable=None, kev_only=None, q=None, limit=2000):
                 a = agg.get(v["cve"])
                 if not a:
                     a = agg[v["cve"]] = {"cve": v["cve"], "severity": v.get("severity", "UNKNOWN"),
-                                         "score": v.get("score") or 0, "title": v.get("title", ""),
+                                         "score": v.get("score") or 0, "epss": v.get("epss") or 0, "title": v.get("title", ""),
                                          "kev": v["cve"] in kev, "fixable": False, "targets": [], "_seen": set()}
                 a["score"] = max(a["score"], v.get("score") or 0)
                 a["fixable"] = a["fixable"] or bool(v.get("fixed"))
@@ -185,7 +185,7 @@ def vulns(severity=None, fixable=None, kev_only=None, q=None, limit=2000):
         for a in agg.values():
             a.pop("_seen")
             a["count"] = len(a["targets"])
-        inv["vulns"] = sorted(agg.values(), key=lambda a: (-a["kev"], -(a["score"] or 0), -a["count"]))
+        inv["vulns"] = sorted(agg.values(), key=lambda a: (-a["kev"], -(a["score"] or 0), -a["epss"], -a["count"]))
     sev = {s.upper() for s in (severity or "").split(",") if s}
     ql = (q or "").lower()
     out = []
@@ -278,6 +278,15 @@ def dashboard(runner_waiting):
     errs = [t for t in inv["summary"] if t["error"]]
     if errs:
         att.append({"level": "info", "text": msg("{n} Ziler mat Scan-Feeler", n=len(errs)), "link": "/inventory?errors=1"})
+    try:
+        import feeds
+        ended = [e for e in feeds.eol() if e["ended"]]
+    except Exception as e:   # the overview must open even when the software database is damaged
+        pw.log("eol", e)
+        ended = []
+    if ended:
+        att.append({"level": "info", "text": msg("{n} Programmversioune kréien keng Sécherheets-Updates méi", n=len(ended)),
+                    "link": "/software"})
     if st.get("last_scan") and st["last_scan"] < (dt.datetime.now() - dt.timedelta(hours=30)).isoformat():
         att.append({"level": "warn", "text": "De leschte Scan ass méi al wéi 30 Stonnen", "link": "/system"})
     if not c.get("night_run_enabled"):

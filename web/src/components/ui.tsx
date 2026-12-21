@@ -83,9 +83,19 @@ export function SeverityBadge({ severity, score }: { severity: string; score?: n
 
 export function KevBadge({ title }: { title?: string }) {
   return (
-    <span className="badge kev square" title={title ?? t("Gëtt aktiv ausgenotzt (CISA KEV)")}>
+    <span className="badge kev square" title={title ?? t("Gëtt aktiv ausgenotzt (CISA KEV oder EUVD)")}>
       KEV
     </span>
+  );
+}
+
+/** Chance of an attack within 30 days (EPSS); only shown from 10 % on, below it says nothing useful. */
+export function EpssBadge({ value }: { value?: number | null }) {
+  if (!value || value < 0.1) return null;
+  return (
+    <Badge tone="warn" title={t("Wahrscheinlechkeet, datt déi Lück an den nächsten 30 Deeg ugegraff gëtt (EPSS)")}>
+      EPSS {Math.min(99, Math.round(value * 100))} %
+    </Badge>
   );
 }
 

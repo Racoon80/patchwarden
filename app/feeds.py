@@ -3,10 +3,15 @@
 Two public sources, joined because each one misses some:
   osv   the Bitnami list on OSV.dev, one ZIP (~11 MB) for all programs: quick with new CVEs, knows the fixed version
   nvd   NIST's list per product, once a day (5 requests per 30 s without a key): scores, older CVEs
+And for every CVE and program:
+  epss  FIRST's estimate how likely a CVE is attacked in the next 30 days (one file a day): sorts the urgent ones
+  eol   endoflife.date: until when a program or distribution version still gets security fixes
+(The lists of exploited CVEs, CISA KEV and the EU's EUVD, are read by patchwarden.load_kev.)
 Whole lists are downloaded and compared here, so nobody outside learns which versions run. When a source does not
 answer, its last list stays in use.
 """
 import datetime as dt
+import gzip
 import io
 import json
 import re
@@ -32,6 +37,15 @@ PROGRAMS = {
     "mongo": ("mongodb", ["mongodb:mongodb"]), "rabbitmq": ("rabbitmq", ["vmware:rabbitmq"]),
     "memcached": ("memcached", ["memcached:memcached"]), "tomcat": ("tomcat", ["apache:tomcat"]),
 }
+EPSS_URL = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
+EOL_URL = "https://endoflife.date/api/v1/products/full"
+# program or distribution (type "os" in the software list) -> product at endoflife.date
+EOL = {"php": "php", "node": "nodejs", "python": "python", "redis": "redis", "valkey": "valkey", "haproxy": "haproxy",
+       "nginx": "nginx", "pg": "postgresql", "mariadb": "mariadb", "httpd": "apache-http-server",
+       "nextcloud": "nextcloud", "influxdb": "influxdb", "telegraf": "telegraf", "golang": "go", "ruby": "ruby",
+       "mongo": "mongodb", "rabbitmq": "rabbitmq", "memcached": "memcached", "tomcat": "tomcat",
+       "debian": "debian", "ubuntu": "ubuntu", "alpine": "alpine-linux", "rocky": "rocky-linux",
+       "almalinux": "almalinux", "fedora": "fedora", "centos": "centos", "redhat": "rhel", "amazon": "amazon-linux"}
 SCHEMA = "CREATE TABLE IF NOT EXISTS feeds (src TEXT, list TEXT, at TEXT NOT NULL, data BLOB, PRIMARY KEY (src, list))"
 _last_request = [0.0]
 
@@ -197,7 +211,82 @@ def update(only_missing=False):
                 store("nvd", product, fetch_nvd(product))
             except Exception as e:
                 pw.log("feeds nvd", product, e)
+    if due("epss", "all", 23):
+        try:
+            store("epss", "all", [_parse_epss(_get(EPSS_URL))])
+        except Exception as e:
+            pw.log("feeds epss", e)
+    if due("eol", "all", 23):
+        try:
+            store("eol", "all", parse_eol(json.loads(_get(EOL_URL))))
+        except Exception as e:
+            pw.log("feeds eol", e)
     return changed
+
+
+def _parse_epss(blob):
+    """"CVE-2024-4577 0.99985" lines, only the ones above 1 %: the other 70 % of the file say "unlikely"."""
+    out = []
+    for line in gzip.decompress(blob).decode().splitlines():
+        p = line.split(",")
+        if len(p) == 3 and p[0].startswith("CVE-") and float(p[1]) >= .01:
+            out.append(f"{p[0]} {float(p[1]):.4f}")
+    if len(out) < 1000:
+        raise RuntimeError("list too short")
+    return "\n".join(out)
+
+
+def _stored(src):
+    with sw._db() as con:
+        con.execute(SCHEMA)
+        r = con.execute("SELECT data FROM feeds WHERE src=? AND list='all'", (src,)).fetchone()
+    return sw._unpack(r[0]) if r else None
+
+
+def add_epss(targets):
+    """Writes `epss` (0-1) into the CVEs of the targets."""
+    data = _stored("epss")
+    if not data:
+        return
+    want = {v["cve"] for t in targets for v in t.get("vulns") or []}
+    score = {c: float(s) for c, s in (x.split(" ") for x in data[0].splitlines()) if c in want}
+    for t in targets:
+        for v in t.get("vulns") or []:
+            v["epss"] = score.get(v["cve"], 0.0)
+
+
+def parse_eol(j):
+    """{product: [[cycle, end date or null, ended already]]}"""
+    want = set(EOL.values())
+    return {p["name"]: [[r["name"], r.get("eolFrom"), bool(r.get("isEol"))] for r in p.get("releases") or []]
+            for p in j["result"] if p["name"] in want}
+
+
+def cycle_of(cycles, version):
+    """The most exact cycle a version belongs to: 8.2.7 -> 8.2, 24.21.0 -> 24."""
+    m = re.match(r"\d+(?:\.\d+)*", version or "")
+    v = m.group(0).split(".") if m else []
+    fit = [c for c in cycles if re.fullmatch(r"\d+(\.\d+)*", c[0]) and v[:c[0].count(".") + 1] == c[0].split(".")]
+    return max(fit, key=lambda c: c[0].count(".")) if fit else None
+
+
+def eol(days=90):
+    """Program versions that get no security fixes any more, or not for longer than `days`; ended first."""
+    data = _stored("eol") or {}
+    with sw._db() as con:
+        rows = con.execute("SELECT p.name, p.version, p.type, t.id, t.name, t.host FROM packages p JOIN targets t "
+                           "USING(key) WHERE p.type IN ('env','os') ORDER BY t.name").fetchall()
+    today, soon = dt.date.today().isoformat(), (dt.date.today() + dt.timedelta(days=days)).isoformat()
+    out = {}
+    for name, version, typ, tid, target, host in rows:
+        c = cycle_of(data.get(EOL.get(name.lower()), []), version)
+        if not c or not (c[1] <= soon if c[1] else c[2]):
+            continue
+        o = out.setdefault((name, c[0]), {"program": name, "cycle": c[0], "until": c[1], "type": typ,
+                                          "ended": c[1] < today if c[1] else True, "targets": []})
+        if tid not in [x["id"] for x in o["targets"]]:
+            o["targets"].append({"id": tid, "name": target, "host": host, "version": version})
+    return sorted(out.values(), key=lambda o: (not o["ended"], o["until"] or "", o["program"]))
 
 
 def affected(rows, version):
