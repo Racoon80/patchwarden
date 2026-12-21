@@ -305,6 +305,15 @@ export function mockApi(): Plugin {
     const { vulns_sample: _s, vulns_count: _c, vulns_total: _t, ...rest } = t;
     return { ...rest, ...invRow(t), vulns: db.targetVulns(t), upgradable: t.upgradable, items: db.items.filter((i) => i.target === id) };
   });
+  on("GET", "/software", (req, _m, q) => {
+    need(req, "viewer");
+    const name = (q.get("name") ?? "").toLowerCase();
+    const version = q.get("version") ?? "";
+    return db.targets
+      .flatMap((x) => db.targetVulns(x).slice(0, 200).map((v) => ({ id: x.id, kind: x.kind, host: x.host, target: x.name, pkg: v.pkg, version: v.installed ?? "", type: "deb" })))
+      .filter((r) => r.pkg.toLowerCase().includes(name) && r.version.startsWith(version))
+      .slice(0, 500);
+  });
   on("GET", "/vulns", (req, _m, q) => {
     need(req, "viewer");
     const sev = q.get("severity") ? new Set(q.get("severity")!.split(",")) : null;
@@ -369,6 +378,16 @@ export function mockApi(): Plugin {
     db.settings.api.token_set = true;
     db.addAudit(u.username, "token", "neien Hermes-Token");
     return { token: "pwt_" + Array.from({ length: 40 }, () => "abcdefghijkmnpqrstuvwxyz23456789"[Math.floor(Math.random() * 32)]).join("") };
+  });
+  const mcp: { id: number; name: string; created: string; last_used: string | null }[] = [{ id: 1, name: "Claude", created: "2026-12-20T10:00:00", last_used: "2026-12-21T08:00:00" }];
+  on("GET", "/settings/mcp-tokens", (req) => {
+    need(req, "admin");
+    return mcp;
+  });
+  on("POST", "/settings/mcp-tokens", (req) => {
+    need(req, "admin");
+    mcp.push({ id: Date.now(), name: String((req.body as { name?: string }).name), created: "2026-12-21T09:00:00", last_used: null });
+    return { token: "pwmcp_mock" };
   });
   on("POST", "/settings/test-target", async (req) => {
     need(req, "admin");

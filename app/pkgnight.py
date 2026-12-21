@@ -439,7 +439,7 @@ def run_pve(item, dry, night_rec):
         paused, maint, rebooting = [], False, False
         try:
             if pins:
-                pw.step("Fest Servicer stoppen")
+                pw.step("Gebonne Servicer stoppen")
                 for sid in pins:
                     pause_units(_c()["pve"]["pinned"][sid], paused)
                 for sid in pins:
@@ -480,11 +480,11 @@ def run_pve(item, dry, night_rec):
         try:
             pw.ssh(other, f"ha-manager crm-command node-maintenance disable {node}", 60, check=True)
             if pins or paused:
-                pw.step("Fest Servicer starten")
+                pw.step("Gebonne Servicer starten")
                 start_pinned(other, pins, paused)
         except Exception as e:
             res.update(result="broken", error=str(e)[:300],
-                       why="Node nei gestart, mee fest Servicer net ok" + left_stopped(pins, paused))
+                       why="Node nei gestart, mee gebonne Servicer net ok" + left_stopped(pins, paused))
             return res
         if not wait_until(lambda: all(v.get("state") == "started" for v in ha_services(other).values()
                                       if v.get("state") != "stopped") or None, 1200):

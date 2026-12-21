@@ -5,6 +5,7 @@ import type {
   ActBody,
   HostKey,
   HostKeyScan,
+  McpToken,
   SshKey,
   SshKeyCreated,
   SshKeyNew,
@@ -28,6 +29,7 @@ import type {
   RunListEntry,
   Settings,
   SettingsPatch,
+  SoftwareRow,
   SystemInfo,
   TestTargetBody,
   TestTargetResult,
@@ -46,6 +48,7 @@ export const keys = {
   inventory: ["inventory"] as const,
   target: (id: string) => ["target", id] as const,
   vulns: (p: string) => ["vulns", p] as const,
+  software: (p: string) => ["software", p] as const,
   runs: ["runs"] as const,
   run: (file: string) => ["run", file] as const,
   backups: ["backups"] as const,
@@ -53,6 +56,7 @@ export const keys = {
   users: ["users"] as const,
   audit: (q: string) => ["audit", q] as const,
   system: ["system"] as const,
+  mcpTokens: ["mcp-tokens"] as const,
   sshKeys: ["ssh-keys"] as const,
   hostKeys: ["ssh-hostkeys"] as const,
 };
@@ -61,7 +65,7 @@ export const keys = {
 export function invalidateFor(qc: QueryClient, what: ChangedWhat) {
   const roots: Record<ChangedWhat, string[]> = {
     items: ["items", "item", "dashboard", "inventory", "target"],
-    inventory: ["inventory", "target", "vulns", "dashboard", "items", "item"],
+    inventory: ["inventory", "target", "vulns", "software", "dashboard", "items", "item"],
     runs: ["runs", "run", "dashboard", "backups", "item"],
   };
   for (const r of roots[what]) void qc.invalidateQueries({ queryKey: [r] });
@@ -146,6 +150,14 @@ export const useVulns = (f: VulnFilter) => {
   return useQuery({ queryKey: keys.vulns(p), queryFn: () => api.get<CveRow[]>("/vulns" + p), staleTime: 60_000, placeholderData: (prev) => prev });
 };
 
+/** "php 8.2" -> name php, version 8.2 (the last word counts as version when it starts with a digit). */
+export const useSoftware = (text: string) => {
+  const m = /^(.*\S)\s+v?(\d\S*)$/.exec(text.trim());
+  const name = m ? m[1] : text.trim();
+  const p = qs({ name, version: m ? m[2] : null });
+  return useQuery({ queryKey: keys.software(p), queryFn: () => api.get<SoftwareRow[]>("/software" + p), enabled: name.length > 1, staleTime: 60_000 });
+};
+
 // ---------------------------------------------------------------- runs, backups
 export const useRuns = () => useQuery({ queryKey: keys.runs, queryFn: () => api.get<RunListEntry[]>("/runs?limit=100") });
 export const useRun = (file: string | undefined) =>
@@ -172,6 +184,21 @@ export const useNewApiToken = () => {
   return useMutation({
     mutationFn: () => api.post<{ token: string }>("/settings/api-token"),
     onSuccess: () => void qc.invalidateQueries({ queryKey: keys.settings }),
+  });
+};
+export const useMcpTokens = () => useQuery({ queryKey: keys.mcpTokens, queryFn: () => api.get<McpToken[]>("/settings/mcp-tokens") });
+export const useNewMcpToken = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api.post<{ token: string }>("/settings/mcp-tokens", { name }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.mcpTokens }),
+  });
+};
+export const useDeleteMcpToken = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api.del<{ ok: boolean }>(`/settings/mcp-tokens/${id}`),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.mcpTokens }),
   });
 };
 // ---------------------------------------------------------------- SSH keys and host keys

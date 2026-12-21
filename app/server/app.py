@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 
 import patchwarden as pw
 
-from . import auth, data, db, settings, sshkeys
+from . import auth, data, db, mcp, settings, sshkeys
 from .i18n import LANGS, lang_of, localize, msg, tr
 
 VERSION = "2.0.0"
@@ -29,6 +29,7 @@ LEGACY_GET = {"/health", "/report", "/list", "/detail", "/status", "/items", "/q
 LEGACY_POST = {"/decide", "/scan"}
 
 app = FastAPI(title="Patchwarden", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(mcp.router)
 
 
 # ---------------------------------------------------------------- update now (one worker)
@@ -445,6 +446,14 @@ async def inventory_target(request: Request, tid: str, u=Depends(viewer)):
 @app.get("/api/vulns")
 async def vulns(severity: str = "", fixable: int = 0, kev: int = 0, q: str = "", u=Depends(viewer)):
     return await off(data.vulns, severity, bool(fixable), bool(kev), q)
+
+
+@app.get("/api/software")
+async def software(name: str = "", version: str = "", u=Depends(viewer)):
+    import software as sw
+    if len(name.strip()) < 2:
+        return []
+    return await off(sw.find, name[:100], version[:50])
 
 
 @app.get("/api/runs")

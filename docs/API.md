@@ -82,6 +82,15 @@ Level: 4 🔴 critical (KEV or CVSS≥9 fixable) · 3 🟠 high · 2 🟡 other 
  "error":null,"compose_project":…,"os":…,"kernel":…}], "skipped":[{"id","name","why"}]}`
 `GET /api/inventory/{target_id}` (target id is URL-encoded) → full target incl. `vulns` (all), `upgradable`, and related items.
 
+## Software (who runs which version)
+`GET /api/software?name=php&version=8.2` (viewer) → `[{"id","kind","host","target","pkg","version","type"}]` (max 2000).
+  `name` = part of the package name (at least 2 characters, otherwise `[]`); `version` = beginning of the version
+  (`8.2` finds 8.2 and 8.2.7, not 8.20). `type` = `deb`, `apk`, `npm` … or `env`: the version the image itself states
+  (`PHP_VERSION`), for programs no package manager knows; their CVEs come from OSV (Bitnami list) and NVD, whole lists compared locally.
+  Source: `/data/software.db`, one software list per image version. An image is opened once; every `rematch_hours`
+  (default 6) the stored lists are matched against the new CVE database and KEV list. After an update the new
+  versions are stored right away.
+
 ## Vulnerabilities (CVE view)
 `GET /api/vulns?severity=CRITICAL,HIGH&fixable=1&kev=0&q=` (viewer) →
 `[{"cve","severity","score","title","kev":bool,"fixable":bool,"targets":[{"id","name","host","pkg","installed","fixed"}],"count":n}]`
@@ -144,6 +153,14 @@ Changes are refused (409) in `PW_READONLY` test mode.
 ## System (admin)
 `GET /api/system` → `{"version":"2.0.0","python":"3.13","trivy":"0.77.0","trivy_db":"…","data_bytes":n,"inventory_bytes":n,"uptime_s":n,
  "threads":{"scheduler":true,"runner":true},"log":["2026-12-17 23:10:00 scan …", …last 300 lines]}`
+
+## MCP server for an AI (`POST /mcp`)
+Streamable HTTP, stateless, JSON answers. `Authorization: Bearer <token>`; one token per AI, made by an admin on
+Settings → API (`GET|POST /api/settings/mcp-tokens`, `DELETE /api/settings/mcp-tokens/{id}`), stored as a hash.
+Tools: `status`, `list_updates`, `get_update`, `list_targets`, `get_target`, `find_software`, `list_cves`,
+`list_runs`, `get_run` (read) and `add_note` (writes into the history of an update, audited). There is no tool that
+approves, rejects or starts an update. What the AI reads (host names, versions, open CVEs) goes to its provider.
+`claude mcp add --transport http patchwarden http://<host>:8080/mcp --header "Authorization: Bearer <token>"`
 
 ## Legacy Hermes API (unchanged, Bearer token + IP allow-list)
 `GET /health /report /list /detail?q= /status /items /queue /inventory`, `POST /decide /scan`.

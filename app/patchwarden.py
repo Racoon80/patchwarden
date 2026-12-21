@@ -427,7 +427,8 @@ def collect_docker_local(host):
              "size": img.get("Size", 0), "created": img.get("Created"),
              "compose_project": labels.get("com.docker.compose.project"),
              "local_digests": [d.split("@", 1)[1] for d in repo_digests],
-             "locally_built": not repo_digests}
+             "locally_built": not repo_digests,
+             "_env": (img.get("Config") or {}).get("Env") or []}
         if ref.startswith("sha256:"):
             t["image"] = (img.get("RepoTags") or [ref])[0]
         out.append(t)
@@ -457,14 +458,22 @@ def check_image_updates(targets):
 
 
 def collect_docker_unraid_remote(host, addr):
-    """Docker on another Unraid box (docker "ssh"): names, images and Unraid's own update status. No CVE scan there."""
+    """Docker on another Unraid box (docker "ssh"): names, images and Unraid's own update status. No CVE scan there.
+    Unraid rewrites its status file only when it checks itself, so after an update by the night run it still says
+    "update": the digest the container really runs decides."""
     out = ssh(addr, "docker ps -a --format '{{.Names}}|{{.Image}}|{{.State}}'; echo '@@UPD'; "
-                    "cat /var/lib/docker/unraid-update-status.json 2>/dev/null")
+                    "cat /var/lib/docker/unraid-update-status.json 2>/dev/null; echo; echo '@@CID'; "
+                    "docker ps -aq | xargs -r docker inspect --format '{{.Name}}|{{.Image}}'; echo '@@DIG'; "
+                    "docker images -q --no-trunc | sort -u | xargs -r docker image inspect "
+                    "--format '{{.Id}}|{{join .RepoDigests \" \"}}'")
     s = split_sections(out)
     try:
         status = json.loads(s.get("UPD") or "{}")
     except ValueError:
         status = {}
+    image_of = dict(l.lstrip("/").split("|", 1) for l in s.get("CID", "").splitlines() if "|" in l)
+    digests = {i: [d.split("@", 1)[1] for d in ds.split() if "@" in d]
+               for i, ds in (l.split("|", 1) for l in s.get("DIG", "").splitlines() if "|" in l)}
     res = []
     for line in s["OS"].splitlines():
         if line.count("|") != 2:
@@ -472,9 +481,10 @@ def collect_docker_unraid_remote(host, addr):
         name, image, state = line.split("|")
         key = image if ":" in image.rsplit("/", 1)[-1] else image + ":latest"
         st = status.get(key, {})
+        has = st.get("remote") in digests.get(image_of.get(name), [])
         res.append({"id": f"docker:{host}:{name}", "kind": "docker", "host": host, "name": name, "image": image,
-                    "state": state, "update_available": st.get("status") == "false", "remote_digest": st.get("remote"),
-                    "no_scan": True})
+                    "state": state, "update_available": st.get("status") == "false" and not has,
+                    "remote_digest": st.get("remote"), "no_status": not st, "no_scan": True})
     return res
 
 
@@ -493,12 +503,14 @@ def collect_unraid(name, addr):
             "update_available": bool(chk.get("isNewer")), "changelog": chk.get("changelogPretty")}
 
 
-def collect_pve(c):
+def collect_pve(c, only=None):
     nodes = c["pve"]["nodes"]
     first = next(iter(nodes.values()))
     res = json.loads(ssh(first, "pvesh get /cluster/resources --type vm --output-format json"))
     targets, skipped = [], []
     for node, addr in nodes.items():
+        if only is not None and f"pve:{node}" not in only:
+            continue
         try:
             targets.append(pkg_target(f"pve:{node}", "pve-node", node, node, ssh(addr, PKG_SNIPPET, 600)))
         except Exception as e:
@@ -507,6 +519,8 @@ def collect_pve(c):
         if r.get("template"):
             continue
         tid, name, node = f"{r['type']}:{r['vmid']}", r.get("name", ""), r["node"]
+        if only is not None and tid not in only:
+            continue
         if r["status"] != "running":
             skipped.append({"id": tid, "name": name, "why": "net am Gaang"})
             continue
@@ -525,9 +539,11 @@ def collect_pve(c):
     return targets, skipped
 
 
-def collect_ssh_hosts(c):
+def collect_ssh_hosts(c, only=None):
     targets, skipped = [], []
     for h in c.get("ssh_hosts", []):
+        if only is not None and f"{h['kind']}:{h['name']}" not in only:
+            continue
         try:
             out = ssh(h["addr"], PKG_SNIPPET, 600)
             targets.append(pkg_target(f"{h['kind']}:{h['name']}", h["kind"], h["name"], h["name"], out))
@@ -583,6 +599,7 @@ def collect():
 # ---------------------------------------------------------------- CVE scan (trivy + CISA KEV)
 
 def trivy(args, timeout):
+    os.makedirs(os.path.join(DATA, "tmp"), exist_ok=True)
     env = dict(os.environ, TMPDIR=os.path.join(DATA, "tmp"))
     p = subprocess.run(["trivy", "--cache-dir", os.path.join(DATA, "trivy-cache"), "--quiet"] + args,
                        capture_output=True, text=True, timeout=timeout, env=env, errors="replace")
@@ -614,7 +631,8 @@ def vulns_of(report):
     return out
 
 
-def scan_pkg_target(t):
+def write_rootfs(t):
+    """The package list of a server as a small root directory that trivy can read."""
     root = os.path.join(DATA, "rootfs", re.sub(r"[^A-Za-z0-9_.-]", "_", t["id"]))
     for sub in ("etc", "var/lib/dpkg", "lib/apk/db"):
         os.makedirs(os.path.join(root, sub), exist_ok=True)
@@ -626,25 +644,27 @@ def scan_pkg_target(t):
         os.remove(debv)
     open(os.path.join(root, "var/lib/dpkg/status"), "w").write(t["_dpkg"])
     open(os.path.join(root, "lib/apk/db/installed"), "w").write(t["_apk"])
-    rep = trivy(["rootfs", "--scanners", "vuln", "--pkg-types", "os", "--skip-db-update", "--format", "json", root],
-                600)
-    return vulns_of(rep)
+    return root
 
 
-def scan_image(t, dbver, max_size):
-    cache = jload("image-scans.json", {})
-    key = t["image_id"]
-    if key in cache and cache[key].get("db") == dbver:
-        return cache[key]["vulns"]
-    if t.get("size", 0) > max_size:
-        raise RuntimeError(f"Image ze grouss fir de Scan ({t['size'] // 2**30} GB)")
-    rep = trivy(["image", "--image-src", "docker", "--scanners", "vuln", "--skip-db-update", "--format", "json",
-                 "--timeout", "30m", key], 2400)
-    v = vulns_of(rep)
-    cache = jload("image-scans.json", {})
-    cache[key] = {"db": dbver, "vulns": v, "at": now()}
-    jsave("image-scans.json", cache)
-    return v
+def add_vulns(targets, dbver, max_size, quick=False):
+    """Software list (stored, see software.py) and CVEs of freshly collected targets. quick = download only the CVE
+    lists of programs that are new here."""
+    import software as sw
+    import feeds
+
+    def each(fn):
+        for t in targets:
+            if t["kind"] == "unraid" or t.get("no_scan") or t.get("scan_error"):
+                continue
+            try:
+                fn(t)
+            except Exception as e:
+                t["scan_error"] = str(e)[:200]
+                log("scan", t["id"], e)
+    each(lambda t: t.update(sbom=sw.record(t, max_size)))
+    feeds.update(only_missing=quick)
+    each(lambda t: t.update(vulns=sw.match(t["sbom"], dbver) + feeds.of(t["sbom"])))
 
 
 def load_kev():
@@ -788,31 +808,21 @@ def scan():
         targets, skipped = collect()
         dbver = trivy_db_update()
         kev = load_kev()
-        max_size = c.get("max_image_bytes", 20 * 2**30)
-        for t in targets:
-            try:
-                if t["kind"] == "docker":
-                    if not t.get("no_scan"):
-                        t["vulns"] = scan_image(t, dbver, max_size)
-                elif t["kind"] != "unraid":
-                    t["vulns"] = scan_pkg_target(t)
-            except Exception as e:
-                t["scan_error"] = str(e)[:200]
-                log("scan", t["id"], e)
-        inv = [{k: v for k, v in t.items() if not k.startswith("_")} for t in targets]
-        jsave("inventory.json", {"at": now(), "db": dbver, "targets": inv, "skipped": skipped})
+        add_vulns(targets, dbver, c.get("max_image_bytes", 20 * 2**30))
         items = make_items(targets, kev)
         mark_manual(items)
+        save_inventory(targets, skipped, dbver, kev, scanned=True)
         with DB:
-            merge_items(items, {t["id"] for t in targets if t.get("registry_error")})
-        stuck = sorted({t["name"] for t in targets if t["kind"] == "docker" and not t.get("update_available")
-                        and any(v["fixed"] and (v["severity"] == "CRITICAL" or v["cve"] in kev)
-                                for v in t.get("vulns") or [])})
-        with DB:
-            st = jload("state.json", {})
-            st.update({"last_scan": now(), "db": dbver, "targets": len(targets), "skipped": len(skipped),
-                       "stuck": stuck})
-            jsave("state.json", st)
+            merge_items(items, _unsure(targets), {t["id"] for t in targets})
+        try:
+            import software as sw
+            if not any(s_.get("id", "").startswith(("collector", "unraid:")) for s_ in skipped):
+                sw.prune({t["id"] for t in targets} | {s_.get("id") for s_ in skipped})
+            old = os.path.join(DATA, "image-scans.json")   # the cache before software.db
+            if os.path.exists(old):
+                os.remove(old)
+        except Exception as e:
+            log("software prune", e)
         emit("changed", {"what": "inventory"})
         return True
     finally:
@@ -821,11 +831,117 @@ def scan():
         emit("state")
 
 
+def _unsure(targets):
+    """Targets whose update status is not known right now: their items stay as they are."""
+    return {t["id"] for t in targets if t.get("registry_error") or t.get("no_status")}
+
+
+def save_inventory(targets, skipped, dbver, kev, scanned=False):
+    inv = [{k: v for k, v in t.items() if not k.startswith("_")} for t in targets]
+    jsave("inventory.json", {"at": now(), "db": dbver, "targets": inv, "skipped": skipped})
+    stuck = sorted({t["name"] for t in targets if t["kind"] == "docker" and not t.get("update_available")
+                    and any(v["fixed"] and (v["severity"] == "CRITICAL" or v["cve"] in kev)
+                            for v in t.get("vulns") or [])})
+    with DB:
+        st = jload("state.json", {})
+        st.update({"last_match": now(), "db": dbver, "targets": len(targets), "skipped": len(skipped), "stuck": stuck})
+        if scanned:
+            st["last_scan"] = now()
+        jsave("state.json", st)
+
+
+def rematch():
+    """New CVE database or KEV list: match the stored software lists again. Asks no server and opens no image.
+    None = busy, False = nothing new, True = matched again."""
+    import software as sw
+    import feeds
+    if LOCK.locked():
+        return None
+    new_feeds = feeds.update()   # up to two minutes of downloads: without the lock
+    if not LOCK.acquire(blocking=False):
+        return None
+    try:
+        with DB:
+            st = jload("state.json", {})
+            st["last_match"] = now()   # also when it fails: the next try is in some hours, not in a minute
+            jsave("state.json", st)
+        old_kev = jload("kev.json", {})
+        dbver, kev = trivy_db_update(), load_kev()
+        inv = jload("inventory.json", {})
+        targets = inv.get("targets") or []
+        if not targets or (not new_feeds and dbver == inv.get("db") and set(kev) == set(old_kev)):
+            return False
+        for t in targets:
+            if not t.get("sbom"):
+                continue
+            try:
+                t["vulns"] = sw.match(t["sbom"], dbver) + feeds.of(t["sbom"])
+            except Exception as e:   # the old answer stays
+                log("rematch", t["id"], e)
+        items = make_items(targets, kev)
+        save_inventory(targets, inv.get("skipped", []), dbver, kev)
+        with DB:   # same targets, same offers: only the urgency of the items can change
+            merge_items(items, {t["id"] for t in targets})
+        emit("changed", {"what": "inventory"})
+        return True
+    finally:
+        LOCK.release()
+        emit("state")
+
+
+def refresh(ids):
+    """After an update: collect just these targets again (plus every local container whose image changed) and store
+    their new versions. Called by the night run, which holds LOCK."""
+    inv = jload("inventory.json", {})
+    old = {t["id"]: t for t in inv.get("targets") or []}
+    if not old:
+        return 0
+    c = conf()
+    fresh = []
+
+    def tried(fn):
+        try:
+            return fn()
+        except Exception as e:
+            log("refresh", e)
+            return []
+    for u in c.get("unraid", []):
+        name, addr = u["name"], u["addr"]
+        if f"unraid:{name}" in ids:
+            fresh += tried(lambda: [collect_unraid(name, addr)])
+        if any(i.startswith(f"docker:{name}:") for i in ids):
+            if u.get("docker") == "local":
+                fresh += [t for t in tried(lambda: collect_docker_local(name))
+                          if t["id"] in ids or t["image_id"] != (old.get(t["id"]) or {}).get("image_id")]
+            elif u.get("docker") == "ssh":
+                fresh += [t for t in tried(lambda: collect_docker_unraid_remote(name, addr)) if t["id"] in ids]
+    if any(i.startswith(("pve:", "lxc:", "qemu:")) for i in ids):
+        fresh += tried(lambda: collect_pve(c, ids)[0])
+    fresh += tried(lambda: collect_ssh_hosts(c, ids)[0])
+    if not fresh:
+        return 0
+    check_image_updates(fresh)
+    add_vulns(fresh, inv.get("db"), c.get("max_image_bytes", 20 * 2**30), quick=True)
+    kev = jload("kev.json", {})
+    items = make_items(fresh, kev)
+    mark_manual(items)
+    old.update({t["id"]: t for t in fresh})
+    save_inventory(list(old.values()), inv.get("skipped", []), inv.get("db"), kev)
+    got = {t["id"] for t in fresh}
+    with DB:
+        merge_items(items, (set(old) - got) | _unsure(fresh), got)
+    emit("changed", {"what": "inventory"})
+    return len(fresh)
+
+
 # ---------------------------------------------------------------- items, decisions, queue
 
-def merge_items(new, unsure=()):
+def merge_items(new, unsure=(), collected=()):
     """Keep decisions. An open item whose offer changed is replaced (new ID, keeps its number).
     unsure = targets whose registry did not answer: their open item stays.
+    collected = targets that were really looked at: an approved item without an offer any more is closed
+    (a failed one stays: a person has to look at it).
+    A server that did not answer is not in there, so its approval stays.
     Rejected IDs are never offered again; a new version gives a new ID and is offered again."""
     db = jload("items.json", {"items": {}, "next": 1})
     items = db["items"]
@@ -859,6 +975,12 @@ def merge_items(new, unsure=()):
     for k in [k for k, i in items.items() if i["status"] in ("open", "snoozed") and i["target"] not in seen_targets
               and i["target"] not in unsure]:
         items[k]["status"] = "gone"
+    for i in items.values():
+        if i["status"] == "queued" and i["target"] in collected and i["target"] not in seen_targets \
+                and i["target"] not in unsure:
+            log("not on offer any more", i["num"], i["name"])
+            i["status"] = "gone"
+            i.pop("night_note", None)
     if not any(i["status"] in ("open", "queued", "snoozed") for i in items.values()):
         db["next"] = 1
     # forget closed items after 60 days, but keep rejected IDs so they are not offered again
@@ -906,17 +1028,33 @@ def _next(hhmm):
     return nxt + dt.timedelta(days=1) if nxt <= nowt else nxt
 
 
+def _rematch_at(c, other):
+    """Some hours after the last match, but never shortly before the scan or the night run: they start on time."""
+    nowt = dt.datetime.now()
+    try:
+        last = dt.datetime.fromisoformat(jload("state.json", {}).get("last_match") or "")
+    except ValueError:
+        last = nowt
+    at = max(nowt, last + dt.timedelta(hours=float(c.get("rematch_hours", 6))))
+    return other + dt.timedelta(minutes=1) if at > other - dt.timedelta(minutes=30) else at
+
+
 def scheduler():
-    """Daily scan at scan_time and, when night_run_enabled, the night run at night_time
+    """New CVEs every rematch_hours, daily scan at scan_time and, when night_run_enabled, the night run at night_time
     (local time, container TZ=Europe/Luxembourg). The config is re-read every time."""
     while True:
         c = conf()
         jobs = {"scan": _next(c.get("scan_time", "05:30")), "night": _next(c.get("night_time", "02:30"))}
+        jobs["rematch"] = _rematch_at(c, min(jobs.values()))
         job, when = min(jobs.items(), key=lambda kv: kv[1])
         time.sleep(max(0, (when - dt.datetime.now()).total_seconds()))
         try:
             if job == "scan":
                 scan()
+            elif job == "rematch":
+                r = rematch()
+                if r is not None:   # None = busy, asked again in a minute
+                    log("rematch", "matched again" if r else "nothing new")
             elif conf().get("night_run_enabled"):
                 import night
                 while LOCK.locked() and night.window_open(conf(), when):

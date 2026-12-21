@@ -24,6 +24,7 @@ const NAV: NavItem[] = [
   { to: "/updates", label: tk("Updates"), icon: "updates", role: "viewer", count: "open" },
   { to: "/inventory", label: tk("Inventar"), icon: "server", role: "viewer" },
   { to: "/vulns", label: tk("Schwachstellen"), icon: "shield", role: "viewer" },
+  { to: "/software", label: tk("Software"), icon: "search", role: "viewer" },
   { to: "/runs", label: tk("Leef"), icon: "play", role: "viewer" },
   { to: "/backups", label: tk("Backups"), icon: "archive", role: "viewer" },
 ];

@@ -500,6 +500,14 @@ def night(dry=False, only=None, ids=None, origin="night"):
             if r["result"] == "broken":
                 rec["stopped"] = f"{item['name']} brauch d'Hand – de Rescht vun der Nuecht gouf gestoppt"
                 break
+        done = {i["target"] for i in queue for r in rec["results"]
+                if r["num"] == i["num"] and r["result"] in ("done", "rolledback", "unchanged", "broken")}
+        if done and not dry:
+            try:
+                pw.step("Nei Versiounen androen")
+                rec["refreshed"] = pw.refresh(done)
+            except Exception as e:   # the daily scan sees them too
+                pw.log("night refresh", e)
         if not dry:
             try:
                 rec["rollback_tags_removed"] = cleanup_rollback_tags(host_addr(pw.scan_host()),

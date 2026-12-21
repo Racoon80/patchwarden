@@ -8,6 +8,7 @@ import { PageHeader } from "../components/Layout";
 import { Alert, Badge, Button, CopyButton, ErrorBox, Field, IconButton, Input, Loading, Select, Switch, Tabs, TagInput } from "../components/ui";
 import { Confirm, Modal } from "../components/Overlay";
 import { useToast } from "../components/Toasts";
+import { McpPanel } from "./SettingsMcp";
 import { ROLE } from "../lib/labels";
 import { t, tk } from "../i18n";
 
@@ -257,6 +258,7 @@ export default function SettingsPage() {
         {tab === "ssh" && <SshTab />}
 
         {tab === "api" && <ApiTab draft={draft} upd={upd} />}
+        {tab === "api" && <McpPanel />}
 
         {tab === "oidc" && <OidcTab draft={draft} upd={upd} err={err} secret={secret} setSecret={setSecret} />}
 

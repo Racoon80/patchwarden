@@ -239,6 +239,25 @@ export interface CveRow {
   count: number;
 }
 
+/** An AI that may connect to /mcp (GET /api/settings/mcp-tokens); the token itself is shown once. */
+export interface McpToken {
+  id: number;
+  name: string;
+  created: IsoLocal;
+  last_used: IsoLocal | null;
+}
+
+/** One installed package on one target (GET /api/software). type "env" = program version named by the image itself. */
+export interface SoftwareRow {
+  id: string;
+  kind: string;
+  host: string;
+  target: string;
+  pkg: string;
+  version: string;
+  type: string;
+}
+
 // ---------------------------------------------------------------- runs
 export interface RunListEntry {
   file: string;

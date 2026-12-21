@@ -31,6 +31,7 @@ import { t } from "./i18n";
 // Less used pages are split off so the first load stays small.
 const InventoryPage = lazy(() => import("./pages/Inventory"));
 const VulnsPage = lazy(() => import("./pages/Vulns"));
+const SoftwarePage = lazy(() => import("./pages/Software"));
 const RunsPage = lazy(() => import("./pages/Runs"));
 const RunDetailPage = lazy(() => import("./pages/RunDetail"));
 const BackupsPage = lazy(() => import("./pages/Backups"));
@@ -62,6 +63,7 @@ export function App() {
           <Route path="updates" element={<UpdatesPage />} />
           <Route path="inventory" element={<Lazy><InventoryPage /></Lazy>} />
           <Route path="vulns" element={<Lazy><VulnsPage /></Lazy>} />
+          <Route path="software" element={<Lazy><SoftwarePage /></Lazy>} />
           <Route path="runs" element={<Lazy><RunsPage /></Lazy>} />
           <Route path="runs/:file" element={<Lazy><RunDetailPage /></Lazy>} />
           <Route path="backups" element={<Lazy><BackupsPage /></Lazy>} />

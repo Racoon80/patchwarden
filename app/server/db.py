@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS item_log (
   by TEXT
 );
 CREATE INDEX IF NOT EXISTS item_log_item ON item_log(item_id);
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+  id INTEGER PRIMARY KEY,
+  name TEXT UNIQUE NOT NULL COLLATE NOCASE,
+  token_hash TEXT UNIQUE NOT NULL,
+  created TEXT NOT NULL,
+  last_used TEXT
+);
 """
 
 
