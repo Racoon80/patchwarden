@@ -13,13 +13,14 @@ import { McpPanel } from "./SettingsMcp";
 import { ROLE } from "../lib/labels";
 import { t, tk } from "../i18n";
 
-type TabKey = "schedule" | "run" | "report" | "targets" | "ssh" | "api" | "oidc" | "web";
+type TabKey = "schedule" | "run" | "report" | "targets" | "ssh" | "agents" | "api" | "oidc" | "web";
 const TABS: { value: TabKey; label: string; sections: (keyof Settings)[] }[] = [
   { value: "schedule", label: tk("Zäitplang"), sections: ["schedule"] },
   { value: "run", label: tk("Nuecht-Laf"), sections: ["run"] },
   { value: "report", label: tk("Rapport"), sections: ["report"] },
   { value: "targets", label: tk("Ziler"), sections: ["targets"] },
   { value: "ssh", label: tk("SSH"), sections: [] },
+  { value: "agents", label: tk("Agenten"), sections: [] },
   { value: "api", label: tk("Hermes-API"), sections: ["api"] },
   { value: "oidc", label: tk("Login / OIDC"), sections: ["oidc"] },
   { value: "web", label: tk("Web"), sections: ["web"] },
@@ -258,7 +259,7 @@ export default function SettingsPage() {
         )}
 
         {tab === "targets" && <TargetsTab draft={draft} upd={upd} err={err} />}
-        {tab === "targets" && <AgentsPanel />}
+        {tab === "agents" && <AgentsPanel />}
         {tab === "ssh" && <SshTab />}
 
         {tab === "api" && <ApiTab draft={draft} upd={upd} />}
