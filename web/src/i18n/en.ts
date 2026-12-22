@@ -654,7 +654,6 @@ const d: Record<string, string> = {
   "Numm vun der Grupp": "Group name",
   "Grupp {x} opléisen, d'Hoste bleiwen": "Remove group {x}, its hosts stay",
   "Agenten": "Agents",
-  "Fir en Unraid ouni SSH: den Agent rifft selwer hei un, verschlësselt an och iwwer Internet.": "For an Unraid without SSH: the agent calls in by itself, encrypted and also over the internet.",
   "Fir Agenten muss fir d'éischt d'Adress vu baussen agestallt sinn (app.public_url).": "Agents need the address from outside first (app.public_url).",
   "verbonnen": "connected",
   "net verbonnen": "not connected",
@@ -672,7 +671,6 @@ const d: Record<string, string> = {
   "Den Agent leeft als Container mat Root-Rechter um Server, soss kann en näischt aktualiséieren.": "The agent runs as a container with root rights on the server, otherwise it could not update anything.",
   "Nei Datei fir {name}?": "New file for {name}?",
   "Den Agent, deen elo do leeft, verléiert domat den Zougang, bis déi nei Datei ausgefouert ass.": "The agent running there now loses access until the new file has been run.",
-  "Den Agent verléiert den Zougang. De Container um Server hëls du mat „bash … uninstall“ ewech.": "The agent loses access. Remove the container on the server with “bash … uninstall”.",
   "iwwer Agent": "through agent",
   "Ugemellt als {name}": "Signed in as {name}",
   "iPhone verbannen": "Connect iPhone",
@@ -689,5 +687,11 @@ const d: Record<string, string> = {
   "Paketer schonn erofgelueden: {at}": "Packages already downloaded: {at}",
   "erofgelueden": "downloaded",
   "Gëtt installéiert, Neistart méi spéit.": "Installing, restart later.",
+  "Den Agent leeft als geplangten Task mat SYSTEM-Rechter, soss kann en d'Windows-Updates net installéieren.": "The agent runs as a scheduled task with SYSTEM rights, otherwise it cannot install Windows updates.",
+  "Den Agent verléiert den Zougang. Um Host selwer hëls du en mat der Datei an „uninstall“ ewech.": "The agent loses its access. On the host itself you remove it with the file and “uninstall”.",
+  "Do PowerShell als Administrator opmaachen, an deen Dossier wiesselen an ausféieren:": "There, open PowerShell as administrator, change to that folder and run:",
+  "Fir en Unraid ouni SSH oder e Windows-Computer: den Agent rifft selwer hei un, verschlësselt an och iwwer Internet.": "For an Unraid without SSH or a Windows computer: the agent calls here itself, encrypted and also over the internet.",
+  "Numm vum Computer": "Computer name",
+  "Numm vum Computer, wéi en an der Lëscht stoe soll": "Computer name, as it should show in the list",
 };
 export default d;

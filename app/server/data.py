@@ -87,7 +87,7 @@ def item_out(i, labels, kev):
                                "epss", "n_crit", "n_high", "n_fix", "reboot", "manual", "night_note", "created", "decided",
                                "decided_by", "via", "snooze_until", "note", "packages")}
     o["stage"] = i.get("stage")
-    o["installable"] = (i.get("action") == "pkg-upgrade" and i["kind"] in ("pve-node", "vps")) or i.get("action") == "unraid-os"
+    o["installable"] = (i.get("action") == "pkg-upgrade" and i["kind"] in ("pve-node", "vps", "windows")) or i.get("action") == "unraid-os"
     dl = _downloads().get(i["id"]) or {}
     o["downloaded"] = dl.get("at") if dl.get("ok") else None
     o["kev"] = i.get("kev") or []

@@ -214,6 +214,9 @@ T = {
         "de": "{name} wird gerade aktualisiert, das lässt sich nicht mehr stoppen.",
         "fr": "{name} est en cours de mise à jour, impossible de l'arrêter.",
         "en": "{name} is being updated right now and can no longer be stopped."},
+    "Deen Numm huet schonn en Agent fir en anere System.": {
+        "de": "Dieser Name hat schon einen Agenten für ein anderes System.",
+        "fr": "Ce nom a déjà un agent pour un autre système.", "en": "That name already has an agent for another system."},
     "D'Lëscht huet sech geännert. Kuck nach eng Kéier.": {
         "de": "Die Liste hat sich geändert. Schau noch einmal.", "fr": "La liste a changé. Vérifie à nouveau.",
         "en": "The list has changed. Please check again."},
@@ -500,6 +503,18 @@ PHRASES = {
     # results: packages, nodes, Unraid
     "nei gestart": ("neu gestartet", "redémarré", "rebooted"),
     "um Stick": ("auf dem Stick", "sur la clé USB", "on the flash drive"),
+    "Windows-Updates": ("Windows-Updates", "mises à jour Windows", "Windows updates"),
+    "keen Wiederherstellungspunkt": ("kein Wiederherstellungspunkt", "pas de point de restauration", "no restore point"),
+    "Wiederherstellungspunkt": ("Wiederherstellungspunkt", "point de restauration", "restore point"),
+    "Windows bitt dës Updates net méi un": ("Windows bietet diese Updates nicht mehr an",
+                                            "Windows ne propose plus ces mises à jour", "Windows no longer offers these updates"),
+    "näischt installéiert": ("nichts installiert", "rien installé", "nothing installed"),
+    "net installéiert": ("nicht installiert", "pas installé", "not installed"),
+    "Updates installéiert, Neistart mat der Hand": ("Updates installiert, Neustart von Hand",
+                                                    "mises à jour installées, redémarrer à la main",
+                                                    "updates installed, restart by hand"),
+    "Eroflueden": ("Herunterladen", "Téléchargement", "Downloading"),
+    "keng Updates am Optrag": ("keine Updates im Auftrag", "aucune mise à jour dans l'ordre", "no updates in the order"),
     "Neistart ausstoend": ("Neustart ausstehend", "redémarrage en attente", "restart pending"),
     "Neistart net méi néideg": ("Neustart nicht mehr nötig", "redémarrage plus nécessaire", "restart no longer needed"),
     "installéiert": ("installiert", "installé", "installed"),

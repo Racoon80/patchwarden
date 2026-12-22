@@ -1,6 +1,7 @@
 """Web side of the agents: the three calls an agent makes, and the installer an admin downloads."""
 import asyncio
 import json
+import os
 import shlex
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -46,6 +47,48 @@ echo "Installed. Patchwarden shows the host as connected within a minute. Now de
 '''
 
 
+INSTALLER_WIN = r'''# Patchwarden agent for the Windows computer %(name)s
+#   install or renew: right-click PowerShell, "Run as administrator", then
+#       powershell -ExecutionPolicy Bypass -File .\%(file)s
+#   remove:
+#       powershell -ExecutionPolicy Bypass -File .\%(file)s uninstall
+# This file contains the agent's password: delete it after installing.
+param([string]$Mode = "install")
+$ErrorActionPreference = "Stop"
+$Dir = Join-Path $env:ProgramData "Patchwarden"
+$Task = "Patchwarden Agent"
+$me = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Write-Host "Please run this as administrator."; exit 1 }
+if ($PSVersionTable.PSVersion.Major -lt 5) { Write-Host "Windows PowerShell 5.1 is needed."; exit 1 }
+Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like "*Patchwarden\agent.ps1*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+if ($Mode -eq "uninstall") {
+    Remove-Item (Join-Path $Dir "agent.json"), (Join-Path $Dir "agent.ps1") -Force -ErrorAction SilentlyContinue
+    Write-Host "Agent removed. Its log is still in $Dir."
+    exit 0
+}
+New-Item -ItemType Directory -Path $Dir -Force | Out-Null
+# only SYSTEM and administrators may read the folder: agent.json holds the agent's password
+& icacls.exe $Dir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+$utf8 = New-Object Text.UTF8Encoding($true)
+[IO.File]::WriteAllText((Join-Path $Dir "agent.json"), '%(conf)s', $utf8)
+[IO.File]::WriteAllText((Join-Path $Dir "agent.ps1"), @'
+%(agent)s
+'@, $utf8)
+$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Dir\agent.ps1`""
+$trigger = New-ScheduledTaskTrigger -AtStartup
+$principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+    -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null
+Start-ScheduledTask -TaskName $Task
+Start-Sleep -Seconds 8
+Get-Content (Join-Path $Dir "agent.log") -Tail 3 -ErrorAction SilentlyContinue
+Write-Host "Installed. Patchwarden shows the computer as connected within a minute. Now delete this file."
+'''
+
+
 def _agent(request):
     h = request.headers.get("authorization", "")
     n = agents.by_token(h[7:].strip()) if h.startswith("Bearer ") else None
@@ -56,6 +99,16 @@ def _agent(request):
 
 def _adopt(name):
     """First contact: from now on this host is served by its agent."""
+    if agents.os_of(name) == "windows":
+        with pw.DB:
+            win = [dict(w) for w in pw.conf().get("windows") or []]
+            if any(w["name"] == name for w in win):
+                return
+            over = pw.jload(pw.CONFIG_FILE, {})
+            over["windows"] = win + [{"name": name}]
+            pw.jsave(pw.CONFIG_FILE, over)
+        db.audit("agent:" + name, None, "agent.first", {"os": "windows"})
+        return
     with pw.DB:
         c = pw.conf()
         un = [dict(u) for u in c.get("unraid") or []]
@@ -129,6 +182,15 @@ async def result(request: Request, jid: str):
     return {"ok": True}
 
 
+def _forget_windows(name):
+    """A Windows computer exists for Patchwarden only through its agent."""
+    with pw.DB:
+        over = pw.jload(pw.CONFIG_FILE, {})
+        if any(w.get("name") == name for w in over.get("windows") or []):
+            over["windows"] = [w for w in over["windows"] if w.get("name") != name]
+            pw.jsave(pw.CONFIG_FILE, over)
+
+
 # ---------------------------------------------------------------- Settings page
 
 @router.get("/api/settings/agents")
@@ -141,6 +203,9 @@ async def installer(request: Request, u=Depends(admin)):
     """Makes the agent (or renews its token) and returns the file to run on the host. Shown once."""
     b = await mobile._body(request)
     name = str(b.get("name") or "").strip()
+    os_ = str(b.get("os") or "unraid")
+    if os_ not in agents.OSES:
+        raise HTTPException(400, {"error": "Ongëlteg Ufro."})
     url = mobile.public_url()
     if not url:
         raise HTTPException(409, {"error": "Fir Agenten muss d'Adress vu baussen (app.public_url) agestallt sinn."})
@@ -148,9 +213,22 @@ async def installer(request: Request, u=Depends(admin)):
         raise HTTPException(400, {"error": "Numm vum Host: Buschtawen, Zifferen, Punkt a Strécher."})
     if any(x["name"] == name and x.get("docker") == "local" for x in pw.conf().get("unraid") or []):
         raise HTTPException(409, {"error": "Op dësem Host leeft de Patchwarden selwer, do brauch et keen Agent."})
-    tok = await asyncio.to_thread(agents.create, name)
+    known = {a["name"]: a["os"] for a in await asyncio.to_thread(agents.listing)}
+    if name in known and known[name] != os_:
+        raise HTTPException(409, {"error": "Deen Numm huet schonn en Agent fir en anere System."})
+    tok = await asyncio.to_thread(agents.create, name, os_)
+    db.audit(u["username"], auth.client_ip(request), "agent.new", {"name": name, "os": os_})
+    if os_ == "windows":
+        key = await asyncio.to_thread(agents.public_key_ec)
+        conf = json.dumps({"server": url, "name": name, "token": tok, "key": key})
+        with open(os.path.join(os.path.dirname(agents.__file__), "windows", "agent.ps1"), encoding="utf-8") as f:
+            agent = f.read().strip()
+        if "\n'@" in "\n" + agent:
+            raise HTTPException(500, {"error": "agent.ps1"})
+        f = f"patchwarden-agent-{name}.ps1"
+        return {"file": f, "script": INSTALLER_WIN % {"name": name, "file": f, "conf": conf.replace("'", "''"),
+                                                      "agent": agent}}
     conf = json.dumps({"server": url, "name": name, "token": tok, "key": await asyncio.to_thread(agents.public_key)})
-    db.audit(u["username"], auth.client_ip(request), "agent.new", {"name": name})
     f = f"patchwarden-agent-{name}.sh"
     return {"file": f, "script": INSTALLER % {"name": name, "file": f, "conf": shlex.quote(conf)}}
 
@@ -158,5 +236,6 @@ async def installer(request: Request, u=Depends(admin)):
 @router.delete("/api/settings/agents/{name}")
 async def remove(request: Request, name: str, u=Depends(admin)):
     if await asyncio.to_thread(agents.delete, name):
+        await asyncio.to_thread(_forget_windows, name)
         db.audit(u["username"], auth.client_ip(request), "agent.delete", {"name": name})
     return {"ok": True}

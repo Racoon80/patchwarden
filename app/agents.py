@@ -3,7 +3,8 @@
 An agent asks for work over HTTPS (long poll) and gets jobs signed with this server's Ed25519 key. A job is one of a few
 fixed verbs with checked arguments (agent.py), never a command line. So a stolen token of an agent gives nobody control
 over the host, and whoever gets hold of the server can order known things only.
-In the config such a host is a normal `unraid` entry with docker "agent".
+In the config such a host is a normal `unraid` entry with docker "agent", or a `windows` entry.
+Windows agents (PowerShell 5.1, no Ed25519 in .NET Framework) get their jobs signed with an ECDSA P-256 key instead.
 """
 import base64
 import gzip
@@ -17,7 +18,8 @@ import time
 
 import patchwarden as pw
 
-FILE, KEY_FILE = "agents.json", "agent-sign.key"
+FILE, KEY_FILE, EC_KEY_FILE = "agents.json", "agent-sign.key", "agent-sign-ec.key"
+OSES = ("unraid", "windows")
 PREFIX = "pwagent_"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")
 ONLINE = 90          # seconds without a sign of life
@@ -52,17 +54,49 @@ def _key():
         return k
 
 
+def _ec_key():
+    from cryptography.hazmat.primitives import serialization as s
+    from cryptography.hazmat.primitives.asymmetric import ec
+    path = os.path.join(pw.DATA, EC_KEY_FILE)
+    try:
+        with open(path, "rb") as f:
+            return s.load_pem_private_key(f.read(), None)
+    except FileNotFoundError:
+        k = ec.generate_private_key(ec.SECP256R1())
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(k.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption()))
+        return k
+
+
+def public_key_ec():
+    """X and Y of the P-256 public key, 32 bytes each, base64: what .NET's ECParameters.Q wants."""
+    n = _ec_key().public_key().public_numbers()
+    return base64.b64encode(n.x.to_bytes(32, "big") + n.y.to_bytes(32, "big")).decode()
+
+
+def _sign(raw, os_):
+    if os_ != "windows":
+        return _key().sign(raw)
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+    r, s_ = decode_dss_signature(_ec_key().sign(raw, ec.ECDSA(hashes.SHA256())))
+    return r.to_bytes(32, "big") + s_.to_bytes(32, "big")   # IEEE P1363, as ECDsa.VerifyData expects
+
+
 def public_key():
     from cryptography.hazmat.primitives import serialization as s
     return base64.b64encode(_key().public_key().public_bytes(s.Encoding.Raw, s.PublicFormat.Raw)).decode()
 
 
-def create(name):
+def create(name, os_="unraid"):
     """New agent, or a new token for a known one (the old installation stops working). Returns the token."""
     tok = PREFIX + secrets.token_urlsafe(32)
     with pw.DB:
         d = _load()
-        d[name] = {"token": hashlib.sha256(tok.encode()).hexdigest(), "created": pw.now(), "last_seen": None, "version": None}
+        d[name] = {"token": hashlib.sha256(tok.encode()).hexdigest(), "created": pw.now(), "last_seen": None, "version": None,
+                   "os": os_}
         _save(d)
     with _cond:
         _seen.pop(name, None)
@@ -84,8 +118,16 @@ def online(name):
 
 
 def listing():
-    return [{"name": n, "created": a["created"], "last_seen": a["last_seen"], "version": a["version"], "online": online(n)}
-            for n, a in sorted(_load().items())]
+    return [{"name": n, "created": a["created"], "last_seen": a["last_seen"], "version": a["version"], "online": online(n),
+             "os": a.get("os") or "unraid"} for n, a in sorted(_load().items())]
+
+
+def os_of(name):
+    return (_load().get(name) or {}).get("os") or "unraid"
+
+
+def windows_hosts():
+    return [w["name"] for w in pw.conf().get("windows") or []]
 
 
 def by_token(tok):
@@ -113,7 +155,9 @@ def alive(name, version=None):
 
 
 def is_agent(host):
-    return not LOCAL and any(u["name"] == host and u.get("docker") == "agent" for u in pw.conf().get("unraid") or [])
+    c = pw.conf()
+    return not LOCAL and (any(u["name"] == host and u.get("docker") == "agent" for u in c.get("unraid") or [])
+                          or any(w["name"] == host for w in c.get("windows") or []))
 
 
 # ---------------------------------------------------------------- jobs
@@ -166,7 +210,7 @@ def next_job(name):
             return None
         job["sent"] = True
     raw = json.dumps(job["data"], sort_keys=True).encode()
-    return base64.b64encode(raw).decode(), base64.b64encode(_key().sign(raw)).decode()
+    return base64.b64encode(raw).decode(), base64.b64encode(_sign(raw, os_of(name))).decode()
 
 
 def expects(name, jid):
@@ -291,7 +335,7 @@ def preflight(item):
 
 def update(item, dry=False):
     r = call(item["host"], "dry" if dry else "update", _item(item), timeout=3 * 3600,
-             silence=4500 if item["kind"] == "unraid" else 600)
+             silence=4500 if item["kind"] in ("unraid", "windows") else 600)
     words = ("dry-run",) if dry else ("done", "failed", "unchanged", "rolledback", "broken")
     if not isinstance(r, dict) or r.get("result") not in words:
         raise AgentError("Agent: onverständlech Äntwert")
@@ -300,6 +344,38 @@ def update(item, dry=False):
     if isinstance(r.get("dependents"), list):
         out["dependents"] = [_text(x, 100) for x in r["dependents"][:20]]
     return {**out, "result": r["result"], "num": item["num"], "name": item["name"]}
+
+
+# ---------------------------------------------------------------- Windows
+
+GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+SEVERITY = {"Critical": 4, "Important": 3, "Moderate": 2, "Low": 2}
+
+
+def collect_windows(host):
+    """One Windows computer: its pending Windows updates as package upgrades (pkg = KB number), every field checked."""
+    r = call(host, "collect", timeout=1200)
+    if not isinstance(r, dict) or not isinstance(r.get("updates"), list):
+        raise AgentError("Agent: onverständlech Äntwert")
+    ups = []
+    for u in r["updates"][:300]:
+        if not isinstance(u, dict) or not isinstance(u.get("id"), str) or not GUID.fullmatch(u["id"]):
+            continue
+        kb = u.get("kb") if isinstance(u.get("kb"), str) and re.fullmatch(r"\d{4,9}", u.get("kb") or "") else None
+        sev = u.get("severity") if u.get("severity") in SEVERITY else ""
+        ups.append({"pkg": f"KB{kb}" if kb else u["id"][:8], "from": "", "to": _text(u.get("title"), 200), "id": u["id"].lower(),
+                    "security": bool(u.get("security")), "severity": sev, "reboot": bool(u.get("reboot")),
+                    "size": u["size"] if type(u.get("size")) is int and 0 <= u["size"] < 2**40 else 0})
+    ver = r.get("version") if isinstance(r.get("version"), str) and re.fullmatch(r"\d{1,6}\.\d{1,6}", r.get("version") or "") else "?"
+    free = r.get("free_gb")
+    return {"id": f"windows:{host}", "kind": "windows", "host": host, "name": host, "os": _text(r.get("caption"), 80) or "Windows",
+            "version": ver, "display": _text(r.get("display"), 20), "upgradable": ups,
+            "reboot_required": bool(r.get("reboot_pending")), "reboot_pending": bool(r.get("reboot_pending")),
+            "free_gb": free if type(free) is int and 0 <= free < 10**6 else None}
+
+
+def download(item):
+    return call(item["host"], "download", _item(item), timeout=3 * 3600, silence=600)
 
 
 def disk(host):

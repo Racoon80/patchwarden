@@ -613,6 +613,12 @@ def collect():
                 targets += collect_docker_unraid_remote(u["name"], u["addr"])
         except Exception as e:
             skipped.append({"id": f"unraid:{u['name']}", "why": str(e)[:200]})
+    for w in c.get("windows") or []:
+        try:
+            import agents
+            targets.append(agents.collect_windows(w["name"]))
+        except Exception as e:
+            skipped.append({"id": f"windows:{w['name']}", "name": w["name"], "why": str(e)[:200]})
     check_image_updates(targets)
     return targets, skipped
 
@@ -740,7 +746,7 @@ def dedupe(vulns):
     return out
 
 
-RESTARTABLE = ("pve-node", "vps", "lxc", "unraid")   # a restart on its own is offered for these (stage "install", then "reboot")
+RESTARTABLE = ("pve-node", "vps", "lxc", "unraid", "windows")   # a restart on its own is offered for these (stage "install", then "reboot")
 
 
 def slot(i):
@@ -763,6 +769,13 @@ def make_items(targets, kev):
             if t.get("update_available"):
                 item = {"action": "unraid-os", "what": f"{t['version']} → {t['latest']}", "offer": t["latest"],
                         "reboot": True}
+        elif t["kind"] == "windows":
+            if t.get("upgradable"):
+                ups = t["upgradable"]
+                sec = sum(1 for u in ups if u["security"])
+                item = {"action": "pkg-upgrade", "what": f"{len(ups)} Windows-Updates" + (f" ({sec} Sécherheet)" if sec else ""),
+                        "offer": ",".join(sorted(u["id"] for u in ups)), "reboot": any(u.get("reboot") for u in ups),
+                        "packages": [{k: u[k] for k in ("pkg", "from", "to", "security")} for u in ups]}
         elif t.get("upgradable"):
             ups = t["upgradable"]
             sec = sum(1 for u in ups if u["security"])
@@ -773,6 +786,8 @@ def make_items(targets, kev):
         if t["kind"] in RESTARTABLE and t.get("reboot_pending"):
             if t["kind"] == "unraid":
                 old, new, word = t.get("version"), t.get("staged"), "Unraid"
+            elif t["kind"] == "windows":
+                old, new, word = t.get("version"), None, "Windows"
             else:
                 old, word = t.get("kernel"), "Kernel"
                 new = t.get("kernel_new") if t.get("kernel_new") not in (None, "", old) else None
@@ -788,6 +803,15 @@ def make_items(targets, kev):
             fixable = [v for v in fixable if v["pkg"] in upkgs]  # only what this upgrade really fixes
         if t["kind"] == "docker":  # containers use the host kernel: kernel headers in an image are no risk
             fixable = [v for v in fixable if not (v["pkg"] or "").startswith(("linux-libc-dev", "linux-headers"))]
+        if t["kind"] == "windows":   # no CVE list from Windows Update: Microsoft's own rating decides the level
+            sev = [u["severity"] for u in t["upgradable"] if u["security"]]
+            item.update({"id": hashlib.sha1(f"{t['id']}|{item['offer']}".encode()).hexdigest()[:12],
+                         "target": t["id"], "kind": "windows", "host": t["host"], "name": t["name"],
+                         "level": max([{"Critical": 4, "Important": 3}.get(s_, 2) for s_ in sev] or [1]),
+                         "kev": [], "top": [], "n_crit": sev.count("Critical"), "n_high": sev.count("Important"),
+                         "n_fix": len(sev), "epss": 0})
+            items.append(item)
+            continue
         item.update({"id": hashlib.sha1(f"{t['id']}|{item['offer']}".encode()).hexdigest()[:12],
                      "target": t["id"], "kind": t["kind"], "host": t["host"], "name": t["name"],
                      "level": level(fixable, kev),
@@ -995,6 +1019,10 @@ def refresh(ids):
     if any(i.startswith(("pve:", "lxc:", "qemu:")) for i in ids):
         fresh += tried(lambda: collect_pve(c, ids)[0])
     fresh += tried(lambda: collect_ssh_hosts(c, ids)[0])
+    for w in c.get("windows") or []:
+        if f"windows:{w['name']}" in ids:
+            import agents
+            fresh += tried(lambda: [agents.collect_windows(w["name"])])
     if not fresh:
         return 0
     check_image_updates(fresh)

@@ -20,6 +20,7 @@ export const KIND: Record<TargetKind, string> = {
   "pve-node": "Proxmox",
   vps: "VPS",
   unraid: "Unraid",
+  windows: "Windows",
 };
 export const kindLabel = (k: string) => KIND[k as TargetKind] ?? k;
 

@@ -463,7 +463,7 @@ def night(dry=False, only=None, ids=None, origin="night"):
     rec = {"started": pw.now(), "dry": dry, "origin": origin, "results": [], "skipped": []}
     try:
         db = pw.jload("items.json", {"items": {}, "next": 1})
-        order = {"docker": 0, "lxc": 1, "vps": 2, "vm": 3, "pve-node": 4, "unraid": 5}
+        order = {"docker": 0, "lxc": 1, "vps": 2, "vm": 3, "windows": 3, "pve-node": 4, "unraid": 5}
         queue = sorted([i for i in db["items"].values() if i["status"] == "queued"],
                        key=lambda i: (order.get(i["kind"], 9), i["host"] == pw.scan_host(),
                                       -i["level"], i["num"]))
@@ -500,6 +500,9 @@ def night(dry=False, only=None, ids=None, origin="night"):
                 elif item["kind"] == "unraid":
                     import osnight
                     r = osnight.run(item, dry, rec)
+                elif item["kind"] == "windows":
+                    import agents
+                    r = agents.update(item, dry)
                 else:
                     import pkgnight
                     r = pkgnight.run(item, dry, rec)

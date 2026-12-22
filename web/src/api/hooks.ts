@@ -6,6 +6,7 @@ import type {
   HostKey,
   HostKeyScan,
   AgentList,
+  AgentOs,
   EolRow,
   McpToken,
   SshKey,
@@ -196,7 +197,7 @@ export const useAgents = () => useQuery({ queryKey: keys.agents, queryFn: () => 
 export const useNewAgent = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (name: string) => api.post<{ file: string; script: string }>("/settings/agents", { name }),
+    mutationFn: ({ name, os }: { name: string; os: AgentOs }) => api.post<{ file: string; script: string }>("/settings/agents", { name, os }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: keys.agents }),
   });
 };
