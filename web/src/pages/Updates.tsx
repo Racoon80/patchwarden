@@ -347,6 +347,11 @@ export function UpdatesPage() {
               {t("Elo maachen")}
             </Button>
           )}
+          {avail("install").length > 0 && (
+            <Button icon="download" onClick={() => setDialog({ kind: "install", items: selected })}>
+              {t("Just installéieren")}
+            </Button>
+          )}
           {avail("night").length > 0 && (
             <Button variant="night" icon="moon" busy={pending} onClick={() => run("night", avail("night").map((i) => i.id), {}, () => setSel(new Set()))}>
               {t("Haut d'Nuecht")}
@@ -440,7 +445,23 @@ function ItemRow({
         <div className="row wrap" style={{ gap: 4 }}>
           {it.kev.length > 0 && <KevBadge title={it.kev.join(", ")} />}
           <EpssBadge value={it.epss} />
-          {it.reboot && <RebootBadge />}
+          {it.action === "reboot" ? (
+            <Badge tone="warn" icon="reboot" title={t("Installéiert, waart op en Neistart")}>
+              {t("Prett fir Neistart")}
+            </Badge>
+          ) : (
+            it.reboot && <RebootBadge />
+          )}
+          {it.stage === "install" && it.status === "queued" && (
+            <Badge tone="outline" icon="download" title={t("Just installéieren, ouni Neistart")}>
+              {t("just installéieren")}
+            </Badge>
+          )}
+          {it.downloaded && it.status !== "done" && (
+            <Badge tone="outline" icon="download" title={t("Paketer schonn erofgelueden: {at}", { at: it.downloaded.replace("T", " ").slice(0, 16) })}>
+              {t("erofgelueden")}
+            </Badge>
+          )}
           {it.manual && <ManualBadge text={it.manual} />}
           {it.night_note && (
             <Badge tone="warn" icon="alert" title={it.night_note}>

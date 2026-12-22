@@ -677,5 +677,17 @@ const d: Record<string, string> = {
   "Ugemellt als {name}": "Signed in as {name}",
   "iPhone verbannen": "Connect iPhone",
   "Soll dësen iPhone mat dengem Kont verbonne ginn? Klick nëmmen, wann s du d'Umeldung grad an der App ugefaangen hues.": "Connect this iPhone to your account? Only click if you just started the sign-in in the app.",
+  "{name}: just installéieren?": "{name}: install only?",
+  "{n} Updaten just installéieren?": "Install {n} updates only?",
+  "D'Paketer ginn elo installéiert, mat Backup virdrun. De Server start net nei a leeft weider.": "The packages are installed now, with a backup first. The server does not restart and keeps running.",
+  "Brauch en en Neistart, steet deen duerno als eegent Update an der Lëscht: „Prett fir Neistart“.": "If it needs a restart, that shows up afterwards as an update of its own: “Ready to reboot”.",
+  "Just installéieren": "Install only",
+  "Installéiert, waart op en Neistart": "Installed, waiting for a restart",
+  "Prett fir Neistart": "Ready to reboot",
+  "Just installéieren, ouni Neistart": "Install only, no restart",
+  "just installéieren": "install only",
+  "Paketer schonn erofgelueden: {at}": "Packages already downloaded: {at}",
+  "erofgelueden": "downloaded",
+  "Gëtt installéiert, Neistart méi spéit.": "Installing, restart later.",
 };
 export default d;

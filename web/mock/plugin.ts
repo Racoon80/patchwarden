@@ -284,8 +284,8 @@ export function mockApi(): Plugin {
     }
     db.addAudit(u.username, "act", `${b.action}: ${changedN} Updaten`);
     changed("items");
-    if (b.action === "now" && picked.length) void runNow(picked, u.username);
-    const text = { now: "Geet lass.", night: "Gëtt d'Nuecht gemaach.", reject: "Gëtt net gemaach.", undo: "Steet erëm op der Lëscht.", snooze: `Verschafft bis ${b.until}.` }[b.action];
+    if ((b.action === "now" || b.action === "install") && picked.length) void runNow(picked, u.username);
+    const text = { now: "Geet lass.", install: "Gëtt installéiert, Neistart méi spéit.", night: "Gëtt d'Nuecht gemaach.", reject: "Gëtt net gemaach.", undo: "Steet erëm op der Lëscht.", snooze: `Verschafft bis ${b.until}.` }[b.action];
     return { ok: true, changed: changedN, skipped, text: skipped ? `${text} ${skipped} iwwersprongen (vun Hand).` : text };
   });
 

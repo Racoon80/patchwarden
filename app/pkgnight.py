@@ -143,6 +143,75 @@ def apt_upgrade(w, kind):
     return out
 
 
+def still_pending(w, item):
+    """Does the target still want the restart this item offers (a restart in between makes it moot)?"""
+    out = w.run("uname -r; [ -f /var/run/reboot-required ] && echo REQ; "
+                "ls -1 /boot/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | sort -V | tail -1", 30)
+    lines = out.split()
+    if "REQ" in lines:
+        return True
+    kern = [x for x in lines if x != "REQ"]
+    return item["kind"] != "lxc" and len(kern) == 2 and kern[0] != kern[1]
+
+
+DOWNLOADS = "downloads.json"
+_DL = __import__("threading").Lock()
+
+
+def predownload(budget=3600):
+    """After the scan: fetch the packages of every waiting package update into the target's apt cache, so that the
+    update itself is quicker. Nothing is installed. Runs beside everything else: apt's own lock keeps it apart."""
+    if not _DL.acquire(blocking=False):
+        return
+    try:
+        t0 = time.time()
+        items = [i for i in pw.jload("items.json", {"items": {}})["items"].values()
+                 if i["status"] in ("open", "queued", "snoozed") and i.get("action") == "pkg-upgrade"
+                 and i["kind"] in VERB]
+        done = {k: v for k, v in pw.jload(DOWNLOADS, {}).items() if k in {i["id"] for i in items}}
+        for i in items:
+            if time.time() - t0 > budget:
+                break
+            if (done.get(i["id"]) or {}).get("ok"):
+                continue
+            try:
+                w = where_of(i)
+                out = w.run("df -Pk /var/cache/apt/archives | awk 'NR==2{print $4}'", 30).strip()
+                if not out.isdigit() or int(out) < 1024 * 1024:
+                    done[i["id"]] = {"at": pw.now(), "ok": False, "why": "manner wéi 1 GB fräi"}
+                    continue
+                r = w.run(APT_ENV + f"apt-get -o DPkg::Lock::Timeout=60 -d -y -q {VERB[i['kind']]} 2>&1 | tail -3; "
+                          "echo RC=${PIPESTATUS[0]}", 1800)
+                done[i["id"]] = {"at": pw.now(), "ok": "RC=0" in r, "why": None if "RC=0" in r else r.strip()[-200:]}
+            except Refused as e:
+                done[i["id"]] = {"at": pw.now(), "ok": False, "why": str(e)}
+            except Exception as e:
+                pw.log("predownload", i["name"], e)
+                done[i["id"]] = {"at": pw.now(), "ok": False, "why": str(e)[:200]}
+            pw.jsave(DOWNLOADS, done)
+            pw.emit("changed", {"what": "items"})
+        pw.jsave(DOWNLOADS, done)
+    finally:
+        _DL.release()
+
+
+def where_of(item):
+    """Where an item's commands run."""
+    kind = item["kind"]
+    if kind == "pve-node":
+        return Where(nodes()[item["target"].split(":", 1)[1]])
+    if kind == "lxc":
+        vmid = int(item["target"].split(":")[1])
+        node, status = locate_ct(vmid)
+        if status != "running":
+            raise Refused(f"CT {vmid} leeft net")
+        return Where(nodes()[node], vmid)
+    h = next((x for x in _c().get("ssh_hosts", []) if f"{x['kind']}:{x['name']}" == item["target"]), None)
+    if not h:
+        raise Refused("onbekannte VPS")
+    return Where(h["addr"], user=h.get("user", "root"))
+
+
 def wait_ssh(addr, old_boot, timeout=900, user=None):
     """Wait until the host answers with a NEW boot id."""
     deadline = time.time() + timeout
@@ -186,6 +255,18 @@ def run_lxc(item, dry):
         raise Refused(f"CT {vmid} leeft net")
     addr = nodes()[node]
     w = Where(addr, vmid)
+    if item.get("action") == "reboot":
+        res = {"num": item["num"], "name": item["name"], "mode": "lxc", "node": node}
+        if dry or not still_pending(w, item):
+            return dict(res, result="dry-run" if dry else "done", why="Neistart net méi néideg")
+        before = baseline(w)
+        pw.step("Neistart")
+        out = pw.ssh(addr, f"pct reboot {vmid} --timeout 120 2>&1; echo RC=$?", 300)
+        if "RC=0" not in out:
+            return dict(res, result="broken", why="pct reboot: " + out.strip()[-200:])
+        pw.step("Gesondheets-Check")
+        probs = settle(w, before, 300)
+        return dict(res, result="broken" if probs else "done", why="; ".join(probs) or "nei gestart, Servicer ok")
     inst = simulate(w, "lxc")
     res = {"num": item["num"], "name": item["name"], "mode": "lxc", "node": node, "packages": len(inst)}
     if dry:
@@ -254,6 +335,19 @@ def run_vps(item, dry):
         raise Refused("onbekannte VPS")
     user = h.get("user", "root")
     w = Where(h["addr"], user=user)
+    if item.get("action") == "reboot":
+        res = {"num": item["num"], "name": item["name"], "mode": "vps"}
+        if dry or not still_pending(w, item):
+            return dict(res, result="dry-run" if dry else "done", why="Neistart net méi néideg")
+        before = baseline(w)
+        pw.step("Neistart")
+        reboot(h["addr"], user)
+        if not wait_ssh(h["addr"], before["boot"], 900, user):
+            return dict(res, result="broken", why="no dem Neistart net erëm do (15 Min.)", error="kee SSH")
+        pw.step("Gesondheets-Check")
+        probs = settle(w, before, 300)
+        return dict(res, result="broken" if probs else "done", error="; ".join(probs) or None,
+                    why="nei gestart" + (", Servicer ok" if not probs else ""))
     inst = simulate(w, "vps")
     res = {"num": item["num"], "name": item["name"], "mode": "vps", "packages": len(inst)}
     if dry:
@@ -268,6 +362,9 @@ def run_vps(item, dry):
         pw.step("Update")
         apt_upgrade(w, "vps")
         need = "yes" in w.run("[ -f /var/run/reboot-required ] && echo yes || true", 30)
+        if need and item.get("stage") == "install":
+            res["restart_pending"] = True
+            need = False
         if need:
             pw.step("Neistart")
             reboot(h["addr"], user)
@@ -281,7 +378,7 @@ def run_vps(item, dry):
         probs = [str(e)[:300]]
     if not probs:
         res.update(result="done", why=f"{len(inst)} Paketer" + (", nei gestart" if res.get("rebooted") else "")
-                   + ", Servicer ok")
+                   + ", Servicer ok" + (", Neistart ausstoend" if res.get("restart_pending") else ""))
     else:
         res.update(result="broken", error="; ".join(probs), why=f"Backup: {prefix}")
     return res
@@ -410,6 +507,69 @@ def left_stopped(pins, paused):
                     f"; pauséiert: {', '.join(f'{u} ({n})' for n, u in paused)}" if paused else ""])
 
 
+def pve_restart(addr, node, other, pins, res, before):
+    """HA maintenance on, every service off the node, reboot, back, maintenance off, pinned services started.
+    Returns res when it ended badly (result set), None when the node is back and every HA service runs."""
+    res["ha_moved"] = [sid for sid, s in ha_services(other).items() if s.get("node") == node and sid not in pins]
+    res["ha_stopped"] = list(pins)
+    paused, maint, rebooting = [], False, False
+    try:
+        if pins:
+            pw.step("Gebonne Servicer stoppen")
+            for sid in pins:
+                pause_units(_c()["pve"]["pinned"][sid], paused)
+            for sid in pins:
+                ha_state(other, sid, "stopped")
+        pw.step("Servicer op aner Node réckelen")
+        maint = True
+        pw.ssh(other, f"ha-manager crm-command node-maintenance enable {node}", 60, check=True)
+        if not wait_until(lambda: not [s for s, v in ha_services(other).items()
+                                       if v.get("node") == node and v.get("state") != "stopped"] or None, 1800):
+            raise RuntimeError("HA-Servicer verloossen den Node net (30 Min.)")
+        pw.step("Neistart")
+        rebooting = True
+        reboot(addr)
+        if not wait_ssh(addr, before["boot"], 1200):
+            res.update(result="broken", error="kee SSH",
+                       why="Node no dem Neistart net erëm do – bleift am Maintenance" + left_stopped(pins, paused))
+            return res
+        if not wait_until(lambda: (units_ok(addr) and cluster_ok(other, allow_maint=node) is None) or None, 900):
+            res.update(result="broken", error=cluster_ok(other, allow_maint=node) or "PVE-Servicer",
+                       why="Node erëm do, mee Cluster/PVE-Servicer net ok – bleift am Maintenance"
+                           + left_stopped(pins, paused))
+            return res
+    except Exception as e:
+        res.update(result="broken", error=str(e)[:300])
+        if rebooting:
+            res["why"] = ("Node bleift am Maintenance, Servicer sinn op aneren Noden" + left_stopped(pins, paused))
+            return res
+        # not rebooted: the node still works, so put everything back
+        try:
+            if maint:
+                pw.ssh(other, f"ha-manager crm-command node-maintenance disable {node}", 60, check=True)
+            start_pinned(other, pins, paused)
+            res["why"] = "keen Neistart, alles zréckgesat"
+        except Exception as e2:
+            pw.log("pve undo", node, e2)
+            res["why"] = "keen Neistart, Zrécksetzen gescheitert" + left_stopped(pins, paused)
+        return res
+    try:
+        pw.ssh(other, f"ha-manager crm-command node-maintenance disable {node}", 60, check=True)
+        if pins or paused:
+            pw.step("Gebonne Servicer starten")
+            start_pinned(other, pins, paused)
+    except Exception as e:
+        res.update(result="broken", error=str(e)[:300],
+                   why="Node nei gestart, mee gebonne Servicer net ok" + left_stopped(pins, paused))
+        return res
+    if not wait_until(lambda: all(v.get("state") == "started" for v in ha_services(other).values()
+                                  if v.get("state") != "stopped") or None, 1200):
+        res.update(result="broken", why="Maintenance aus, mee net all HA-Servicer erëm gestart",
+                   error=", ".join(s for s, v in ha_services(other).items() if v.get("state") != "started")[:200])
+        return res
+    return None
+
+
 def run_pve(item, dry, night_rec):
     node = item["target"].split(":", 1)[1]
     earlier = [r for r in night_rec.get("results", []) if r.get("mode") == "pve-node" and r.get("result") != "dry-run"]
@@ -432,6 +592,28 @@ def run_pve(item, dry, night_rec):
         # stopping one can trigger a failover elsewhere, so every pinned service needs a decision in the config
         raise Refused("HA-Servicer däerf op keen anere Node, pve.pinned feelt: " + ", ".join(unknown))
     w = Where(addr)
+    if item.get("action") == "reboot":
+        res = {"num": item["num"], "name": item["name"], "mode": "pve-node"}
+        pending, kern = kernel_pending(addr)
+        if dry or not (pending or still_pending(w, item)):   # mode "none": no restart, so no node used up
+            return dict(res, mode="none" if not dry else "pve-node", result="dry-run" if dry else "done",
+                        why="Neistart net méi néideg")
+        if pending:
+            res["kernel"] = f"{kern[0]} → {kern[1]}"
+        before = baseline(w)
+        bad = pve_restart(addr, node, other, pins, res, before)
+        if bad:
+            return bad
+        pw.step("Gesondheets-Check")
+        probs = settle(w, before, 300)
+        if not units_ok(addr):
+            probs.append("PVE-Servicer net all aktiv")
+        why2 = cluster_ok(other)
+        if why2:
+            probs.append(why2)
+        if probs:
+            return dict(res, result="broken", error="; ".join(probs), why="nom Neistart")
+        return dict(res, result="done", why="nei gestart" + (f", Kernel {res['kernel']}" if pending else "") + ", Cluster ok")
     inst = simulate(w, "pve-node")
     res = {"num": item["num"], "name": item["name"], "mode": "pve-node", "packages": len(inst)}
     if dry:
@@ -449,65 +631,14 @@ def run_pve(item, dry, night_rec):
         res.update(result="broken", error=str(e)[:300], why=f"apt gescheitert, Backup {prefix}")
         return res
     pending, kern = kernel_pending(addr)
-    if pending:
+    if pending and item.get("stage") == "install":
         res["kernel"] = f"{kern[0]} → {kern[1]}"
-        res["ha_moved"] = [sid for sid, s in ha_services(other).items() if s.get("node") == node and sid not in pins]
-        res["ha_stopped"] = list(pins)
-        paused, maint, rebooting = [], False, False
-        try:
-            if pins:
-                pw.step("Gebonne Servicer stoppen")
-                for sid in pins:
-                    pause_units(_c()["pve"]["pinned"][sid], paused)
-                for sid in pins:
-                    ha_state(other, sid, "stopped")
-            pw.step("Servicer op aner Node réckelen")
-            maint = True
-            pw.ssh(other, f"ha-manager crm-command node-maintenance enable {node}", 60, check=True)
-            if not wait_until(lambda: not [s for s, v in ha_services(other).items()
-                                           if v.get("node") == node and v.get("state") != "stopped"] or None, 1800):
-                raise RuntimeError("HA-Servicer verloossen den Node net (30 Min.)")
-            pw.step("Neistart")
-            rebooting = True
-            reboot(addr)
-            if not wait_ssh(addr, before["boot"], 1200):
-                res.update(result="broken", error="kee SSH",
-                           why="Node no dem Neistart net erëm do – bleift am Maintenance" + left_stopped(pins, paused))
-                return res
-            if not wait_until(lambda: (units_ok(addr) and cluster_ok(other, allow_maint=node) is None) or None, 900):
-                res.update(result="broken", error=cluster_ok(other, allow_maint=node) or "PVE-Servicer",
-                           why="Node erëm do, mee Cluster/PVE-Servicer net ok – bleift am Maintenance"
-                               + left_stopped(pins, paused))
-                return res
-        except Exception as e:
-            res.update(result="broken", error=str(e)[:300])
-            if rebooting:
-                res["why"] = ("Node bleift am Maintenance, Servicer sinn op aneren Noden" + left_stopped(pins, paused))
-                return res
-            # not rebooted: the node still works, so put everything back
-            try:
-                if maint:
-                    pw.ssh(other, f"ha-manager crm-command node-maintenance disable {node}", 60, check=True)
-                start_pinned(other, pins, paused)
-                res["why"] = "keen Neistart, alles zréckgesat"
-            except Exception as e2:
-                pw.log("pve undo", node, e2)
-                res["why"] = "keen Neistart, Zrécksetzen gescheitert" + left_stopped(pins, paused)
-            return res
-        try:
-            pw.ssh(other, f"ha-manager crm-command node-maintenance disable {node}", 60, check=True)
-            if pins or paused:
-                pw.step("Gebonne Servicer starten")
-                start_pinned(other, pins, paused)
-        except Exception as e:
-            res.update(result="broken", error=str(e)[:300],
-                       why="Node nei gestart, mee gebonne Servicer net ok" + left_stopped(pins, paused))
-            return res
-        if not wait_until(lambda: all(v.get("state") == "started" for v in ha_services(other).values()
-                                      if v.get("state") != "stopped") or None, 1200):
-            res.update(result="broken", why="Maintenance aus, mee net all HA-Servicer erëm gestart",
-                       error=", ".join(s for s, v in ha_services(other).items() if v.get("state") != "started")[:200])
-            return res
+        res["restart_pending"] = True
+    elif pending:
+        res["kernel"] = f"{kern[0]} → {kern[1]}"
+        bad = pve_restart(addr, node, other, pins, res, before)
+        if bad:
+            return bad
     pw.step("Gesondheets-Check")
     probs = settle(w, before, 300)
     if not units_ok(addr):
@@ -518,8 +649,9 @@ def run_pve(item, dry, night_rec):
     if probs:
         res.update(result="broken", error="; ".join(probs), why=f"Backup {prefix}")
     else:
-        res.update(result="done", why=f"{len(inst)} Paketer" + (f", Kernel {res['kernel']}, nei gestart" if pending else "")
-                   + ", Cluster ok")
+        res.update(result="done", why=f"{len(inst)} Paketer" + (
+            f", Kernel {res['kernel']} installéiert, Neistart ausstoend" if res.get("restart_pending") else
+            f", Kernel {res['kernel']}, nei gestart" if pending else "") + ", Cluster ok")
     return res
 
 

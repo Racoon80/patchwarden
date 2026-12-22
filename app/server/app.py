@@ -96,9 +96,15 @@ class Runner:
 RUN = Runner()
 
 
+def installable(i):
+    """Package updates where installing and restarting can be two steps."""
+    return (i.get("action") == "pkg-upgrade" and i["kind"] in ("pve-node", "vps")) or i.get("action") == "unraid-os"
+
+
 def act(action, ids, user, until=None, note=None):
-    """now | night | reject | undo | snooze. Returns (ok, text, changed, skipped)."""
-    if action not in ("now", "night", "reject", "undo", "snooze") or not isinstance(ids, list) or not ids \
+    """now | install | night | reject | undo | snooze. Returns (ok, text, changed, skipped).
+    install = now, but the packages only: the restart stays open as an item of its own."""
+    if action not in ("now", "install", "night", "reject", "undo", "snooze") or not isinstance(ids, list) or not ids \
             or len(ids) > 1000:
         return False, "Ongëlteg Ufro.", 0, 0
     if action == "snooze":
@@ -110,11 +116,12 @@ def act(action, ids, user, until=None, note=None):
         if d <= _dt.date.today():
             return False, "Den Datum muss an der Zukunft leien.", 0, 0
         until = d.isoformat()
-    src = {"now": ("open", "queued", "snoozed", "failed"), "night": ("open", "snoozed", "failed"),
+    src = {"now": ("open", "queued", "snoozed", "failed"), "install": ("open", "queued", "snoozed", "failed"),
+           "night": ("open", "snoozed", "failed"),
            "reject": ("open", "queued", "snoozed", "failed"),
            "undo": ("queued", "rejected", "snoozed", "failed"), "snooze": ("open", "queued")}
-    dst = {"now": "queued", "night": "queued", "reject": "rejected", "undo": "open", "snooze": "snoozed"}
-    words = {"now": "elo maachen", "night": "fir d'Nuecht", "reject": "net maachen", "undo": "zréck op op",
+    dst = {"now": "queued", "install": "queued", "night": "queued", "reject": "rejected", "undo": "open", "snooze": "snoozed"}
+    words = {"now": "elo maachen", "install": "elo installéieren, Neistart méi spéit", "night": "fir d'Nuecht", "reject": "net maachen", "undo": "zréck op op",
              "snooze": msg("verschafft bis {until}", until=until)}
     if dst[action] == "queued":
         pw.recheck_manual({k for k in ids if isinstance(k, str)})
@@ -132,7 +139,8 @@ def act(action, ids, user, until=None, note=None):
             if k in old:
                 continue
             i = d["items"].get(k) if isinstance(k, str) else None
-            if not i or i["status"] not in src[action] or (dst[action] == "queued" and i.get("manual")):
+            if not i or i["status"] not in src[action] or (dst[action] == "queued" and i.get("manual")) \
+                    or (action == "install" and not installable(i)):
                 gone += 1
             elif pw.PROGRESS.get("id") == k:
                 return False, msg("{name} gëtt grad gemaach, dat kann een net méi stoppen.", name=i["name"]), 0, 0
@@ -140,6 +148,10 @@ def act(action, ids, user, until=None, note=None):
                 hit.append(i)
         for i in hit:
             i.update(status=dst[action], decided=pw.now(), via="web", decided_by=user)
+            if action == "install":
+                i["stage"] = "install"
+            elif dst[action] == "queued" or action == "undo":
+                i.pop("stage", None)
             i.pop("night_note", None)
             if action == "snooze":
                 i["snooze_until"] = until
@@ -152,7 +164,7 @@ def act(action, ids, user, until=None, note=None):
         pw.jsave("items.json", d)
     db.item_log([i["id"] for i in hit], words[action], user)
     pw.emit("changed", {"what": "items"})
-    if action == "now" and hit:
+    if action in ("now", "install") and hit:
         RUN.add([i["id"] for i in hit])
     if old and not hit and not gone:
         return True, msg("Näischt ze maachen: {n} schonn erleedegt, ewechgeholl.", n=len(old)), len(old), 0

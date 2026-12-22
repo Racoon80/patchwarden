@@ -275,6 +275,7 @@ elif command -v apk >/dev/null 2>&1; then
 fi
 echo '@@REBOOT'; [ -f /var/run/reboot-required ] && echo yes
 echo '@@KERNEL'; uname -r
+echo '@@KNEW'; ls -1 /boot/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | sort -V | tail -1
 echo '@@END'
 """
 
@@ -329,8 +330,12 @@ def pkg_target(tid, kind, host, name, out, extra=None):
          "os": os_.get("PRETTY_NAME", "?"), "os_id": os_.get("ID", ""),
          "upgradable": parse_upgradable(s.get("UPG", ""), apk=apk),
          "reboot_required": s.get("REBOOT", "").strip() == "yes", "kernel": s.get("KERNEL", "").strip(),
+         "kernel_new": s.get("KNEW", "").strip(),
          "_osrelease": s.get("OS", ""), "_debv": s.get("DEBV", "").strip(), "_dpkg": s.get("DPKG", ""), "_apk": s.get("APK", "")}
     t.update(extra or {})
+    # installed but not running yet: a newer kernel (not in containers: they have no /boot) or the distribution's flag
+    t["reboot_pending"] = bool(t["reboot_required"] or (t["kernel_new"] and t["kind"] != "lxc"
+                                                         and t["kernel_new"] != t["kernel"]))
     return t
 
 
@@ -494,16 +499,25 @@ def collect_docker_unraid_remote(host, addr):
 # ---------------------------------------------------------------- collectors
 
 def collect_unraid(name, addr):
-    out = ssh(addr, "cat /etc/unraid-version; echo '@@CHK'; cat /tmp/unraidcheck/result.json 2>/dev/null")
+    out = ssh(addr, "cat /etc/unraid-version; echo '@@CHK'; cat /tmp/unraidcheck/result.json 2>/dev/null; "
+                    "echo '@@STAGED'; head -1 /boot/changes.txt 2>/dev/null")
     s = split_sections(out)
     ver = re.search(r'version="([^"]+)"', s["OS"])
     try:
         chk = json.loads(s.get("CHK") or "{}")
     except ValueError:
         chk = {}
+    st = re.match(r"#\s*Version\s+(\S+)", s.get("STAGED", "").strip())
+    return unraid_target(name, ver.group(1) if ver else "?", chk.get("version"), bool(chk.get("isNewer")),
+                         chk.get("changelogPretty"), st.group(1) if st else None)
+
+
+def unraid_target(name, version, latest, newer, changelog, staged):
+    """staged = the version written to the flash drive (/boot/changes.txt): after an update it runs after a restart."""
+    pending = bool(staged and version != "?" and staged != version)
     return {"id": f"unraid:{name}", "kind": "unraid", "host": name, "name": f"Unraid OS ({name})",
-            "version": ver.group(1) if ver else "?", "latest": chk.get("version"),
-            "update_available": bool(chk.get("isNewer")), "changelog": chk.get("changelogPretty")}
+            "version": version, "latest": latest, "staged": staged, "reboot_pending": pending,
+            "update_available": newer and not (pending and staged == latest), "changelog": changelog}
 
 
 def collect_pve(c, only=None):
@@ -726,6 +740,14 @@ def dedupe(vulns):
     return out
 
 
+RESTARTABLE = ("pve-node", "vps", "lxc", "unraid")   # a restart on its own is offered for these (stage "install", then "reboot")
+
+
+def slot(i):
+    """An update and a restart of the same target are two separate decisions."""
+    return i["target"], i.get("action") == "reboot"
+
+
 def make_items(targets, kev):
     """One item = one thing the admin can say yes or no to (update one target). ID changes when the offer changes."""
     items = []
@@ -748,6 +770,17 @@ def make_items(targets, kev):
             item = {"action": "pkg-upgrade", "what": f"{len(ups)} Paketer" + (f" ({sec} Sécherheet)" if sec else ""),
                     "offer": ",".join(sorted(f"{u['pkg']}={u['to']}" for u in ups)), "reboot": reboot,
                     "packages": ups}
+        if t["kind"] in RESTARTABLE and t.get("reboot_pending"):
+            if t["kind"] == "unraid":
+                old, new, word = t.get("version"), t.get("staged"), "Unraid"
+            else:
+                old, word = t.get("kernel"), "Kernel"
+                new = t.get("kernel_new") if t.get("kernel_new") not in (None, "", old) else None
+            items.append({"action": "reboot", "what": "Neistart" + (f" ({word} {old} → {new})" if new else ""),
+                          "offer": f"reboot:{old}:{new or 'required'}", "reboot": True,
+                          "id": hashlib.sha1(f"{t['id']}|reboot|{old}|{new}".encode()).hexdigest()[:12],
+                          "target": t["id"], "kind": t["kind"], "host": t["host"], "name": t["name"], "level": 1,
+                          "kev": [], "top": [], "n_crit": 0, "n_high": 0, "n_fix": 0, "epss": 0})
         if not item:
             continue
         upkgs = {u["pkg"] for u in t.get("upgradable", [])}
@@ -848,6 +881,9 @@ def scan():
         except Exception as e:
             log("software prune", e)
         emit("changed", {"what": "inventory"})
+        if c.get("predownload", True) and not os.environ.get("PW_READONLY"):
+            import pkgnight
+            threading.Thread(target=pkgnight.predownload, name="predownload", daemon=True).start()
         return True
     finally:
         SCANNING.clear()
@@ -979,7 +1015,7 @@ def refresh(ids):
 
 def superseded(item, items):
     """Is there a newer item for the same target, waiting or done?"""
-    return any(i["target"] == item["target"] and i["id"] != item["id"] and i["status"] in ("open", "queued", "snoozed", "done")
+    return any(slot(i) == slot(item) and i["id"] != item["id"] and i["status"] in ("open", "queued", "snoozed", "done")
                and i.get("created", "") > item.get("created", "") for i in items.values())
 
 
@@ -989,7 +1025,9 @@ def settled(failed, items, targets):
     for i in failed:
         t = targets.get(i["target"])
         known = t and i["kind"] != "unraid" and not t.get("registry_error") and not t.get("no_status")
-        if superseded(i, items) or (known and not t.get("update_available" if i["kind"] == "docker" else "upgradable")):
+        need = t and t.get("reboot_pending" if i.get("action") == "reboot" else
+                            "update_available" if i["kind"] == "docker" else "upgradable")
+        if superseded(i, items) or (known and not need):
             out.add(i["id"])
     return out
 
@@ -1003,10 +1041,10 @@ def merge_items(new, unsure=(), collected=()):
     Rejected IDs are never offered again; a new version gives a new ID and is offered again."""
     db = jload("items.json", {"items": {}, "next": 1})
     items = db["items"]
-    open_by_target = {i["target"]: k for k, i in items.items() if i["status"] in ("open", "snoozed")}
+    open_by_target = {slot(i): k for k, i in items.items() if i["status"] in ("open", "snoozed")}
     seen_targets = set()
     for it in new:
-        seen_targets.add(it["target"])
+        seen_targets.add(slot(it))
         if it["id"] in items:
             old = items[it["id"]]
             if old["status"] == "gone":  # the offer is back (the registry or host did not answer last time)
@@ -1018,8 +1056,8 @@ def merge_items(new, unsure=(), collected=()):
                         old[k] = it[k]
             continue
         num = None
-        if it["target"] in open_by_target:
-            prev = items.pop(open_by_target[it["target"]])
+        if slot(it) in open_by_target:
+            prev = items.pop(open_by_target[slot(it)])
             num = prev["num"]
             if prev["status"] == "snoozed":   # a new version during the snooze stays snoozed
                 it["snooze_until"] = prev.get("snooze_until")
@@ -1030,11 +1068,11 @@ def merge_items(new, unsure=(), collected=()):
                    "reported": False})
         items[it["id"]] = it
     # open items that are no longer on offer (updated by hand, container gone) disappear
-    for k in [k for k, i in items.items() if i["status"] in ("open", "snoozed") and i["target"] not in seen_targets
+    for k in [k for k, i in items.items() if i["status"] in ("open", "snoozed") and slot(i) not in seen_targets
               and i["target"] not in unsure]:
         items[k]["status"] = "gone"
     for i in items.values():
-        if i["status"] == "queued" and i["target"] in collected and i["target"] not in seen_targets \
+        if i["status"] == "queued" and i["target"] in collected and slot(i) not in seen_targets \
                 and i["target"] not in unsure:
             log("not on offer any more", i["num"], i["name"])
             i["status"] = "gone"

@@ -86,6 +86,10 @@ def item_out(i, labels, kev):
     o = {k: i.get(k) for k in ("id", "num", "status", "kind", "host", "name", "target", "action", "what", "level",
                                "epss", "n_crit", "n_high", "n_fix", "reboot", "manual", "night_note", "created", "decided",
                                "decided_by", "via", "snooze_until", "note", "packages")}
+    o["stage"] = i.get("stage")
+    o["installable"] = (i.get("action") == "pkg-upgrade" and i["kind"] in ("pve-node", "vps")) or i.get("action") == "unraid-os"
+    dl = _downloads().get(i["id"]) or {}
+    o["downloaded"] = dl.get("at") if dl.get("ok") else None
     o["kev"] = i.get("kev") or []
     o["reboot"] = bool(i.get("reboot"))
     o["app"] = labels.get(i["id"], i["name"])
@@ -94,6 +98,21 @@ def item_out(i, labels, kev):
     o["self_host"] = i.get("host") == pw.scan_host()   # rebooting it takes this page down too
     o["gateway"] = i.get("name") in _gateways()          # ssh_hosts entry marked "gateway": outside access drops
     return o
+
+
+_dl = {"mtime": None, "data": {}}
+
+
+def _downloads():
+    """downloads.json, read again only when it changed (item lists ask for every item)."""
+    path = os.path.join(pw.DATA, "downloads.json")
+    try:
+        m = os.stat(path).st_mtime_ns
+    except OSError:
+        return {}
+    if m != _dl["mtime"]:
+        _dl.update(mtime=m, data=pw.jload("downloads.json", {}))
+    return _dl["data"]
 
 
 def _gateways():

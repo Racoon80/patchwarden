@@ -14,16 +14,17 @@ import { t, tn } from "../i18n";
 
 /** Which actions make sense for an item in this status. */
 export const ACTIONS_FOR: Record<ItemStatus, ActAction[]> = {
-  open: ["now", "night", "reject", "snooze"],
-  queued: ["now", "undo", "reject", "snooze"],
+  open: ["now", "install", "night", "reject", "snooze"],
+  queued: ["now", "install", "undo", "reject", "snooze"],
   rejected: ["undo"],
-  snoozed: ["now", "night", "undo"],
-  failed: ["now", "night", "undo", "reject"],
+  snoozed: ["now", "install", "night", "undo"],
+  failed: ["now", "install", "night", "undo", "reject"],
   done: [],
   gone: [],
   rebooting: [],
 };
-export const canDo = (it: Item, a: ActAction) => ACTIONS_FOR[it.status].includes(a) && !(it.manual && (a === "now" || a === "night"));
+export const canDo = (it: Item, a: ActAction) =>
+  ACTIONS_FOR[it.status].includes(a) && !(it.manual && (a === "now" || a === "night" || a === "install")) && (a !== "install" || !!it.installable);
 
 export function useActRunner() {
   const act = useAct();
@@ -95,7 +96,7 @@ function ItemList({ items }: { items: Item[] }) {
   );
 }
 
-export type DialogKind = "now" | "reject" | "snooze" | null;
+export type DialogKind = "now" | "install" | "reject" | "snooze" | null;
 
 export function ActDialog({ kind, items, onClose, onDone }: { kind: DialogKind; items: Item[]; onClose: () => void; onDone: () => void }) {
   const { run, pending } = useActRunner();
@@ -138,6 +139,28 @@ export function ActDialog({ kind, items, onClose, onDone }: { kind: DialogKind; 
     confirm = (
       <Button variant="sun" icon="bolt" onClick={go} disabled={!usable.length} busy={pending}>
         {t("Elo maachen")}
+      </Button>
+    );
+  } else if (kind === "install") {
+    title = usable.length === 1 ? t("{name}: just installéieren?", { name: usable[0].name }) : t("{n} Updaten just installéieren?", { n: usable.length });
+    body = (
+      <>
+        <ItemList items={usable} />
+        <ul className="act-warn">
+          <li>
+            <Icon name="info" size={15} />
+            <span>{t("D'Paketer ginn elo installéiert, mat Backup virdrun. De Server start net nei a leeft weider.")}</span>
+          </li>
+          <li>
+            <Icon name="reboot" size={15} />
+            <span>{t("Brauch en en Neistart, steet deen duerno als eegent Update an der Lëscht: „Prett fir Neistart“.")}</span>
+          </li>
+        </ul>
+      </>
+    );
+    confirm = (
+      <Button variant="sun" icon="download" onClick={go} disabled={!usable.length} busy={pending}>
+        {t("Just installéieren")}
       </Button>
     );
   } else if (kind === "reject") {

@@ -117,6 +117,8 @@ def _own(a, kind):
     name = str(a.get("name") or "")
     if a.get("host") != ME["name"] or a.get("kind") != kind:
         raise ValueError("not for this host")
+    if a.get("action") not in (None, "docker-pull", "unraid-os", "reboot") or a.get("stage") not in (None, "install"):
+        raise ValueError("bad action")
     if kind == "docker":
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name) or a.get("target") != f"docker:{ME['name']}:{name}":
             raise ValueError("bad container")

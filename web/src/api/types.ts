@@ -39,7 +39,7 @@ export interface TotpStart {
 // ---------------------------------------------------------------- shared enums
 export type TargetKind = "docker" | "lxc" | "pve-node" | "vps" | "unraid";
 export type ItemStatus = "open" | "queued" | "rejected" | "snoozed" | "done" | "failed" | "gone" | "rebooting";
-export type ItemAction = "docker-pull" | "pkg-upgrade" | "unraid-os";
+export type ItemAction = "docker-pull" | "pkg-upgrade" | "unraid-os" | "reboot";
 export type Level = 1 | 2 | 3 | 4;
 export type Severity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "UNKNOWN";
 export type Origin = "night" | "web";
@@ -145,6 +145,12 @@ export interface Item {
   /** ssh_hosts entry marked "gateway": outside access drops while it reboots */
   gateway?: boolean;
   packages?: PackageUpgrade[];
+  /** "install": queued to install only, the restart stays open */
+  stage?: "install" | null;
+  /** installing and restarting can be two steps */
+  installable?: boolean;
+  /** packages already in the target's cache since */
+  downloaded?: IsoLocal | null;
 }
 export interface ItemHistory {
   at: IsoLocal;
@@ -164,7 +170,7 @@ export interface ItemDetail extends Item {
   history: ItemHistory[];
   last_run: LastRun | null;
 }
-export type ActAction = "now" | "night" | "reject" | "undo" | "snooze";
+export type ActAction = "now" | "install" | "night" | "reject" | "undo" | "snooze";
 export interface ActBody {
   action: ActAction;
   ids: string[];

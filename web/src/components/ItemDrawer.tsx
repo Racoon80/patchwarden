@@ -31,6 +31,11 @@ export function ItemDrawer({ id, onClose, onDialog }: { id: string | null; onClo
             {t("Elo maachen")}
           </Button>
         )}
+        {canDo(it, "install") && (
+          <Button icon="download" onClick={() => onDialog("install", [it])}>
+            {t("Just installéieren")}
+          </Button>
+        )}
         {canDo(it, "night") && (
           <Button variant="night" icon="moon" busy={pending} onClick={() => run("night", [it.id])}>
             {t("Haut d'Nuecht")}

@@ -38,7 +38,7 @@ def apps(items):
     for i in items:
         p = proj.get(i["target"]) if i["kind"] == "docker" else None
         # a part that cannot be done at night must not hide the rest of its app
-        key = (i["host"], p, bool(i.get("manual"))) if p else (i["target"],)
+        key = (i["host"], p, bool(i.get("manual"))) if p else (i["target"], i.get("action") == "reboot")
         groups.setdefault(key, []).append(i)
     out = []
     for its in groups.values():
@@ -58,6 +58,8 @@ def apps(items):
             pack = {"vps": 3, "unraid": 5}.get(its[0]["kind"], 4)
             if pack == 5:
                 label = its[0]["host"]
+        if its[0].get("action") == "reboot":
+            label += " (Neistart)"
         out.append({"label": label, "pack": pack, "items": its, "manual": its[0].get("manual")})
     return sorted(out, key=lambda a: a["label"].lower())
 

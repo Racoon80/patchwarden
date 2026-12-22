@@ -89,6 +89,12 @@ def settle(addr, before, want, timeout):
     return probs, st
 
 
+def staged_version(addr):
+    """The version on the flash drive, that runs after the next restart."""
+    m = re.match(r"#\s*Version\s+(\S+)", pw.ssh(addr, "head -1 /boot/changes.txt 2>/dev/null || true", 30).strip())
+    return m.group(1) if m else None
+
+
 def update_os(addr):
     out = pw.ssh(addr, "plugin update unRAIDServer.plg 2>&1; echo RC=$?", 2400)
     if "Update successful" not in out:
@@ -123,18 +129,30 @@ def run(item, dry, night_rec):
         raise Refused(f"Array net gestart ({before['md']})")
     if before["resync"] not in ("", "0"):
         raise Refused("Parity-Check / Rebuild leeft")
-    want = item.get("offer")
+    restart = item.get("action") == "reboot"
+    want = str(item.get("offer") or "").rsplit(":", 1)[-1] if restart else item.get("offer")
+    if restart and want == "required":
+        want = None
     res = {"num": item["num"], "name": item["name"], "mode": "unraid", "from": before["version"], "to": want,
            "containers": len(before["docker"]), "vms": len(before["vms"])}
     if dry:
         res["result"] = "dry-run"
         return res
-    import backup as bk
-    pw.step("Backup")
-    prefix, _ = bk.backup({"id": item["target"], "kind": "unraid", "host": host, "name": item["name"]})
-    res["backup"] = prefix
-    pw.step("Update")
-    update_os(addr)
+    if restart:
+        staged = staged_version(addr)
+        if not staged or staged == before["version"]:
+            return dict(res, mode="none", result="done", why="Neistart net méi néideg")
+        want = res["to"] = staged
+        prefix = "–"
+    else:
+        import backup as bk
+        pw.step("Backup")
+        prefix, _ = bk.backup({"id": item["target"], "kind": "unraid", "host": host, "name": item["name"]})
+        res["backup"] = prefix
+        pw.step("Update")
+        update_os(addr)
+        if item.get("stage") == "install":
+            return dict(res, result="done", why=f"{before['version']} → {want} um Stick, Neistart ausstoend")
     if self_host:
         res.update(result="rebooting", why="Neistart um Enn vun der Nuecht")
         night_rec["reboot_self"] = {"item": item["id"], "num": item["num"], "name": item["name"], "host": host,

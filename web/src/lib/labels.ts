@@ -72,6 +72,7 @@ export const ROLE_HINT: Record<Role, string> = translated({
 
 export const ACT_DONE: Record<ActAction, string> = translated({
   now: tk("Geet lass."),
+  install: tk("Gëtt installéiert, Neistart méi spéit."),
   night: tk("Gëtt d'Nuecht gemaach."),
   reject: tk("Gëtt net gemaach."),
   undo: tk("Steet erëm op der Lëscht."),

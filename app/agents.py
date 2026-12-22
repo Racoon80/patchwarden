@@ -252,10 +252,10 @@ def collect(host):
     u = r["unraid"]
     ver = lambda v: v if isinstance(v, str) and VERSION.fullmatch(v) else None  # noqa: E731
     log = u.get("changelog")
-    out = [{"id": f"unraid:{host}", "kind": "unraid", "host": host, "name": f"Unraid OS ({host})",
-            "version": ver(u.get("version")) or "?", "latest": ver(u.get("latest")),
-            "update_available": bool(u.get("update_available")) and bool(ver(u.get("latest"))),
-            "changelog": log if isinstance(log, str) and re.fullmatch(r"https://[A-Za-z0-9./_#?=&%-]{1,280}", log) else None}]
+    out = [pw.unraid_target(host, ver(u.get("version")) or "?", ver(u.get("latest")),
+                            bool(u.get("update_available")) and bool(ver(u.get("latest"))),
+                            log if isinstance(log, str) and re.fullmatch(r"https://[A-Za-z0-9./_#?=&%-]{1,280}", log) else None,
+                            ver(u.get("staged")))]
     return out + [t for t in (_container(host, c) for c in r["docker"][:300]) if t]
 
 
@@ -279,7 +279,10 @@ def sbom(host, image_id):
 
 
 def _item(i):
-    return {k: i.get(k) for k in ("id", "num", "kind", "host", "name", "target", "offer")}
+    d = {k: i.get(k) for k in ("id", "num", "kind", "host", "name", "target", "offer", "action", "stage")}
+    if d["action"] == "reboot":   # the agent wants the version that should run after the restart
+        d["offer"] = str(d["offer"]).rsplit(":", 1)[-1]
+    return d
 
 
 def preflight(item):

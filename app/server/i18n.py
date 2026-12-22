@@ -217,6 +217,9 @@ T = {
     "D'Lëscht huet sech geännert. Kuck nach eng Kéier.": {
         "de": "Die Liste hat sich geändert. Schau noch einmal.", "fr": "La liste a changé. Vérifie à nouveau.",
         "en": "The list has changed. Please check again."},
+    "elo installéieren, Neistart méi spéit": {"de": "jetzt installieren, Neustart später",
+                                               "fr": "installer maintenant, redémarrer plus tard",
+                                               "en": "install now, restart later"},
     "{n} Updates: {what}.": {"de": "{n} Updates: {what}.", "fr": "{n} mises à jour : {what}.",
                              "en": "{n} updates: {what}."},
     "Näischt ze maachen: {n} schonn erleedegt, ewechgeholl.": {
@@ -496,6 +499,12 @@ PHRASES = {
         "containers recreated"),
     # results: packages, nodes, Unraid
     "nei gestart": ("neu gestartet", "redémarré", "rebooted"),
+    "um Stick": ("auf dem Stick", "sur la clé USB", "on the flash drive"),
+    "Neistart ausstoend": ("Neustart ausstehend", "redémarrage en attente", "restart pending"),
+    "Neistart net méi néideg": ("Neustart nicht mehr nötig", "redémarrage plus nécessaire", "restart no longer needed"),
+    "installéiert": ("installiert", "installé", "installed"),
+    "manner wéi 1 GB fräi": ("weniger als 1 GB frei", "moins de 1 Go libre", "less than 1 GB free"),
+    "nom Neistart": ("nach dem Neustart", "après le redémarrage", "after the restart"),
     "Servicer ok": ("Dienste ok", "services ok", "services ok"),
     "Servicer net méi um Lafen": ("Dienste laufen nicht mehr", "services arrêtés", "services no longer running"),
     "Container net méi um Lafen": ("Container laufen nicht mehr", "conteneurs arrêtés", "containers no longer running"),

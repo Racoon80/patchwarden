@@ -677,5 +677,17 @@ const d: Record<string, string> = {
   "Ugemellt als {name}": "Connecté en tant que {name}",
   "iPhone verbannen": "Connecter l'iPhone",
   "Soll dësen iPhone mat dengem Kont verbonne ginn? Klick nëmmen, wann s du d'Umeldung grad an der App ugefaangen hues.": "Connecter cet iPhone à ton compte ? Clique seulement si tu viens de commencer la connexion dans l'app.",
+  "{name}: just installéieren?": "{name} : installer seulement ?",
+  "{n} Updaten just installéieren?": "Installer seulement {n} mises à jour ?",
+  "D'Paketer ginn elo installéiert, mat Backup virdrun. De Server start net nei a leeft weider.": "Les paquets sont installés maintenant, avec une sauvegarde avant. Le serveur ne redémarre pas et continue de tourner.",
+  "Brauch en en Neistart, steet deen duerno als eegent Update an der Lëscht: „Prett fir Neistart“.": "S'il faut redémarrer, le redémarrage apparaît ensuite comme une mise à jour à part : « Prêt à redémarrer ».",
+  "Just installéieren": "Installer seulement",
+  "Installéiert, waart op en Neistart": "Installé, attend un redémarrage",
+  "Prett fir Neistart": "Prêt à redémarrer",
+  "Just installéieren, ouni Neistart": "Installer seulement, sans redémarrage",
+  "just installéieren": "installer seulement",
+  "Paketer schonn erofgelueden: {at}": "Paquets déjà téléchargés : {at}",
+  "erofgelueden": "téléchargé",
+  "Gëtt installéiert, Neistart méi spéit.": "Installation en cours, redémarrage plus tard.",
 };
 export default d;
