@@ -690,8 +690,9 @@ const d: Record<string, string> = {
   "Den Agent leeft als geplangten Task mat SYSTEM-Rechter, soss kann en d'Windows-Updates net installéieren.": "Der Agent läuft als geplante Aufgabe mit SYSTEM-Rechten, sonst kann er die Windows-Updates nicht installieren.",
   "Den Agent verléiert den Zougang. Um Host selwer hëls du en mat der Datei an „uninstall“ ewech.": "Der Agent verliert den Zugang. Auf dem Host selbst entfernst du ihn mit der Datei und „uninstall“.",
   "Do PowerShell als Administrator opmaachen, an deen Dossier wiesselen an ausféieren:": "Dort PowerShell als Administrator öffnen, in diesen Ordner wechseln und ausführen:",
-  "Fir en Unraid ouni SSH oder e Windows-Computer: den Agent rifft selwer hei un, verschlësselt an och iwwer Internet.": "Für einen Unraid ohne SSH oder einen Windows-Computer: der Agent meldet sich selbst hier, verschlüsselt und auch über das Internet.",
   "Numm vum Computer": "Name des Computers",
   "Numm vum Computer, wéi en an der Lëscht stoe soll": "Name des Computers, wie er in der Liste stehen soll",
+  "Fir en Unraid ouni SSH, e Windows-Computer oder e Linux-Server: den Agent rifft selwer hei un, verschlësselt an och iwwer Internet.": "Für einen Unraid ohne SSH, einen Windows-Computer oder einen Linux-Server: der Agent ruft selbst hier an, verschlüsselt und auch über das Internet.",
+  "Den Agent leeft als Service mat Root-Rechter (systemd oder OpenRC). Fehlt Python 3, installéiert d'Datei et.": "Der Agent läuft als Dienst mit Root-Rechten (systemd oder OpenRC). Fehlt Python 3, installiert die Datei es.",
 };
 export default d;

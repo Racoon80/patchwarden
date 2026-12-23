@@ -89,6 +89,96 @@ Write-Host "Installed. Patchwarden shows the computer as connected within a minu
 '''
 
 
+INSTALLER_LINUX = r"""#!/bin/sh
+# Patchwarden agent for the Linux host %(name)s
+#   install or renew:  sudo sh %(file)s
+#   remove:            sudo sh %(file)s uninstall
+# Debian, Ubuntu, Fedora, RHEL, Rocky, Alma, SUSE, Alpine; systemd or OpenRC. Needs Python 3 (installed if missing).
+# This file contains the agent's password: delete it after installing.
+set -eu
+LIB=/usr/local/lib/patchwarden-agent
+ETC=/etc/patchwarden-agent
+STATE=/var/lib/patchwarden-agent
+[ "$(id -u)" = 0 ] || { echo "Please run this as root (sudo)."; exit 1; }
+if [ -d /run/systemd/system ]; then INIT=systemd
+elif command -v openrc-run >/dev/null 2>&1; then INIT=openrc
+else echo "Neither systemd nor OpenRC found."; exit 1; fi
+stop_agent() {
+  if [ $INIT = systemd ]; then systemctl disable --now patchwarden-agent >/dev/null 2>&1 || true
+  else rc-service patchwarden-agent stop >/dev/null 2>&1 || true; rc-update del patchwarden-agent default >/dev/null 2>&1 || true; fi
+}
+if [ "${1:-}" = uninstall ]; then
+  stop_agent
+  rm -f /etc/systemd/system/patchwarden-agent.service /etc/init.d/patchwarden-agent
+  if [ $INIT = systemd ]; then systemctl daemon-reload; fi
+  rm -rf "$LIB" "$ETC"
+  echo "Agent removed. Its log and backups of /etc are still in $STATE."
+  exit 0
+fi
+PY=""
+for p in python3 /usr/libexec/platform-python; do
+  if command -v $p >/dev/null 2>&1 && $p -c 'import sys, ssl, json, gzip, urllib.request; sys.exit(sys.version_info < (3, 6))' 2>/dev/null; then
+    PY=$(command -v $p); break
+  fi
+done
+if [ -z "$PY" ]; then
+  echo "Installing Python 3 ..."
+  if command -v apt-get >/dev/null 2>&1; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 ca-certificates
+  elif command -v dnf >/dev/null 2>&1; then dnf -y -q install python3
+  elif command -v yum >/dev/null 2>&1; then yum -y -q install python3
+  elif command -v zypper >/dev/null 2>&1; then zypper -n -q install python3
+  elif command -v apk >/dev/null 2>&1; then apk add -q python3 ca-certificates
+  else echo "No package manager found to install Python 3."; exit 1; fi
+  PY=$(command -v python3)
+fi
+stop_agent
+mkdir -p "$LIB" "$ETC" "$STATE"
+chmod 755 "$LIB"; chmod 700 "$ETC" "$STATE"
+(umask 077; printf '%%s\n' %(conf)s > "$ETC/agent.json")
+cat > "$LIB/agent.py" <<'PATCHWARDEN_AGENT_EOF'
+%(agent)s
+PATCHWARDEN_AGENT_EOF
+chmod 644 "$LIB/agent.py"
+if [ $INIT = systemd ]; then
+  cat > /etc/systemd/system/patchwarden-agent.service <<UNIT_EOF
+[Unit]
+Description=Patchwarden agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=$PY $LIB/agent.py
+Restart=always
+RestartSec=60
+# a running apt, dnf or zypper must never be killed together with the agent
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target
+UNIT_EOF
+  systemctl daemon-reload
+  systemctl enable --now patchwarden-agent >/dev/null 2>&1
+else
+  cat > /etc/init.d/patchwarden-agent <<INIT_EOF
+#!/sbin/openrc-run
+description="Patchwarden agent"
+command="$PY"
+command_args="$LIB/agent.py"
+supervisor=supervise-daemon
+respawn_delay=60
+respawn_max=0
+depend() { need net; }
+INIT_EOF
+  chmod 755 /etc/init.d/patchwarden-agent
+  rc-update add patchwarden-agent default >/dev/null
+  rc-service patchwarden-agent start >/dev/null
+fi
+sleep 5
+tail -n 3 "$STATE/agent.log" 2>/dev/null || true
+echo "Installed. Patchwarden shows the host as connected within a minute. Now delete this file."
+"""
+
+
 def _agent(request):
     h = request.headers.get("authorization", "")
     n = agents.by_token(h[7:].strip()) if h.startswith("Bearer ") else None
@@ -99,15 +189,16 @@ def _agent(request):
 
 def _adopt(name):
     """First contact: from now on this host is served by its agent."""
-    if agents.os_of(name) == "windows":
+    os_ = agents.os_of(name)
+    if os_ in ("windows", "linux"):
         with pw.DB:
-            win = [dict(w) for w in pw.conf().get("windows") or []]
-            if any(w["name"] == name for w in win):
+            have = [dict(w) for w in pw.conf().get(os_) or []]
+            if any(w["name"] == name for w in have):
                 return
             over = pw.jload(pw.CONFIG_FILE, {})
-            over["windows"] = win + [{"name": name}]
+            over[os_] = have + [{"name": name}]
             pw.jsave(pw.CONFIG_FILE, over)
-        db.audit("agent:" + name, None, "agent.first", {"os": "windows"})
+        db.audit("agent:" + name, None, "agent.first", {"os": os_})
         return
     with pw.DB:
         c = pw.conf()
@@ -182,12 +273,16 @@ async def result(request: Request, jid: str):
     return {"ok": True}
 
 
-def _forget_windows(name):
-    """A Windows computer exists for Patchwarden only through its agent."""
+def _forget(name):
+    """A Windows computer or a Linux host with an agent exists for Patchwarden only through it."""
     with pw.DB:
         over = pw.jload(pw.CONFIG_FILE, {})
-        if any(w.get("name") == name for w in over.get("windows") or []):
-            over["windows"] = [w for w in over["windows"] if w.get("name") != name]
+        hit = False
+        for os_ in ("windows", "linux"):
+            if any(w.get("name") == name for w in over.get(os_) or []):
+                over[os_] = [w for w in over[os_] if w.get("name") != name]
+                hit = True
+        if hit:
             pw.jsave(pw.CONFIG_FILE, over)
 
 
@@ -228,6 +323,14 @@ async def installer(request: Request, u=Depends(admin)):
         f = f"patchwarden-agent-{name}.ps1"
         return {"file": f, "script": INSTALLER_WIN % {"name": name, "file": f, "conf": conf.replace("'", "''"),
                                                       "agent": agent}}
+    if os_ == "linux":
+        conf = json.dumps({"server": url, "name": name, "token": tok, "key": await asyncio.to_thread(agents.public_key_ec)})
+        with open(os.path.join(os.path.dirname(agents.__file__), "linux", "agent.py"), encoding="utf-8") as f:
+            agent = f.read().strip()
+        if "\nPATCHWARDEN_AGENT_EOF" in "\n" + agent:
+            raise HTTPException(500, {"error": "agent.py"})
+        f = f"patchwarden-agent-{name}.sh"
+        return {"file": f, "script": INSTALLER_LINUX % {"name": name, "file": f, "conf": shlex.quote(conf), "agent": agent}}
     conf = json.dumps({"server": url, "name": name, "token": tok, "key": await asyncio.to_thread(agents.public_key)})
     f = f"patchwarden-agent-{name}.sh"
     return {"file": f, "script": INSTALLER % {"name": name, "file": f, "conf": shlex.quote(conf)}}
@@ -236,6 +339,6 @@ async def installer(request: Request, u=Depends(admin)):
 @router.delete("/api/settings/agents/{name}")
 async def remove(request: Request, name: str, u=Depends(admin)):
     if await asyncio.to_thread(agents.delete, name):
-        await asyncio.to_thread(_forget_windows, name)
+        await asyncio.to_thread(_forget, name)
         db.audit(u["username"], auth.client_ip(request), "agent.delete", {"name": name})
     return {"ok": True}

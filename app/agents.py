@@ -3,8 +3,9 @@
 An agent asks for work over HTTPS (long poll) and gets jobs signed with this server's Ed25519 key. A job is one of a few
 fixed verbs with checked arguments (agent.py), never a command line. So a stolen token of an agent gives nobody control
 over the host, and whoever gets hold of the server can order known things only.
-In the config such a host is a normal `unraid` entry with docker "agent", or a `windows` entry.
-Windows agents (PowerShell 5.1, no Ed25519 in .NET Framework) get their jobs signed with an ECDSA P-256 key instead.
+In the config such a host is a normal `unraid` entry with docker "agent", or a `windows` or `linux` entry.
+Windows agents (PowerShell 5.1, no Ed25519 in .NET Framework) and Linux agents (plain Python, no crypto library) get
+their jobs signed with an ECDSA P-256 key instead.
 """
 import base64
 import gzip
@@ -19,7 +20,7 @@ import time
 import patchwarden as pw
 
 FILE, KEY_FILE, EC_KEY_FILE = "agents.json", "agent-sign.key", "agent-sign-ec.key"
-OSES = ("unraid", "windows")
+OSES = ("unraid", "windows", "linux")
 PREFIX = "pwagent_"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")
 ONLINE = 90          # seconds without a sign of life
@@ -76,7 +77,7 @@ def public_key_ec():
 
 
 def _sign(raw, os_):
-    if os_ != "windows":
+    if os_ not in ("windows", "linux"):
         return _key().sign(raw)
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -157,7 +158,7 @@ def alive(name, version=None):
 def is_agent(host):
     c = pw.conf()
     return not LOCAL and (any(u["name"] == host and u.get("docker") == "agent" for u in c.get("unraid") or [])
-                          or any(w["name"] == host for w in c.get("windows") or []))
+                          or any(w["name"] == host for w in (c.get("windows") or []) + (c.get("linux") or [])))
 
 
 # ---------------------------------------------------------------- jobs
@@ -219,6 +220,8 @@ def expects(name, jid):
         job = _jobs.get(jid)
     if not job or job["agent"] != name or not job["sent"] or job["answer"] is not None:
         return None
+    if job["data"].get("verb") == "collect" and os_of(name) == "linux":
+        return 40 * 2**20, 120 * 2**20   # the rpm database or dpkg status comes along
     return {"sbom": (20 * 2**20, 150 * 2**20), "collect": (2 * 2**20, 10 * 2**20)}.get(job["data"].get("verb"), (2**16, 2**18))
 
 
@@ -335,7 +338,7 @@ def preflight(item):
 
 def update(item, dry=False):
     r = call(item["host"], "dry" if dry else "update", _item(item), timeout=3 * 3600,
-             silence=4500 if item["kind"] in ("unraid", "windows") else 600)
+             silence=4500 if item["kind"] in ("unraid", "windows", "linux") else 600)
     words = ("dry-run",) if dry else ("done", "failed", "unchanged", "rolledback", "broken")
     if not isinstance(r, dict) or r.get("result") not in words:
         raise AgentError("Agent: onverständlech Äntwert")
@@ -372,6 +375,45 @@ def collect_windows(host):
             "version": ver, "display": _text(r.get("display"), 20), "upgradable": ups,
             "reboot_required": bool(r.get("reboot_pending")), "reboot_pending": bool(r.get("reboot_pending")),
             "free_gb": free if type(free) is int and 0 <= free < 10**6 else None}
+
+
+# ---------------------------------------------------------------- Linux
+
+PKG = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._:~-]{0,127}")
+PKG_VERSION = re.compile(r"[A-Za-z0-9.+~:_^-]{0,100}")
+KERNEL = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_~-]{0,100}")
+
+
+def collect_linux(host):
+    """One Linux host with the agent: the same package view as over SSH (patchwarden.pkg_target), every field checked.
+    Comes with the rpm database on rpm systems, so that trivy finds the CVEs there too."""
+    r = call(host, "collect", timeout=1800)
+    if not isinstance(r, dict) or not isinstance(r.get("out"), str):
+        raise AgentError("Agent: onverständlech Äntwert")
+    t = pw.pkg_target(f"linux:{host}", "linux", host, host, r["out"])
+    t["upgradable"] = [u for u in t["upgradable"] if PKG.fullmatch(u["pkg"]) and u["to"] and PKG_VERSION.fullmatch(u["to"])
+                       and PKG_VERSION.fullmatch(u["from"])][:3000]
+    t["os"] = _text(t["os"], 80) or "Linux"
+    t["os_id"] = t["os_id"] if re.fullmatch(r"[a-z0-9._-]{1,40}", t["os_id"] or "") else ""
+    for k in ("kernel", "kernel_new"):
+        t[k] = t[k] if KERNEL.fullmatch(t[k] or "") else ""
+    t["reboot_pending"] = bool(t["reboot_required"] or (t["kernel_new"] and t["kernel_new"] != t["kernel"]))
+    files = r.get("files") if isinstance(r.get("files"), dict) else {}
+    t["_files"] = {k: v[:4096] for k, v in files.items() if k in pw.RELEASE_FILES and isinstance(v, str)}
+    db = r.get("rpmdb")
+    if isinstance(db, dict) and db.get("path") in pw.RPMDB_PATHS and isinstance(db.get("data"), str):
+        import io
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(base64.b64decode(db["data"], validate=True))) as f:
+                raw = f.read(200 * 2**20 + 1)
+        except (ValueError, OSError, EOFError):
+            raw = b""
+        if 0 < len(raw) <= 200 * 2**20:
+            t["_rpmdb"] = (db["path"], raw)
+    free = r.get("free_gb")
+    t["free_gb"] = free if type(free) is int and 0 <= free < 10**6 else None
+    t["container"] = bool(r.get("container"))
+    return t
 
 
 def download(item):

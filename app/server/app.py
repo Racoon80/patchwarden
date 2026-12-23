@@ -98,7 +98,7 @@ RUN = Runner()
 
 def installable(i):
     """Package updates where installing and restarting can be two steps."""
-    return (i.get("action") == "pkg-upgrade" and i["kind"] in ("pve-node", "vps", "windows")) or i.get("action") == "unraid-os"
+    return (i.get("action") == "pkg-upgrade" and i["kind"] in ("pve-node", "vps", "windows", "linux")) or i.get("action") == "unraid-os"
 
 
 def act(action, ids, user, until=None, note=None):

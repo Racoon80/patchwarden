@@ -21,6 +21,7 @@ export const KIND: Record<TargetKind, string> = {
   vps: "VPS",
   unraid: "Unraid",
   windows: "Windows",
+  linux: "Linux",
 };
 export const kindLabel = (k: string) => KIND[k as TargetKind] ?? k;
 

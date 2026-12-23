@@ -1,4 +1,4 @@
-// Settings -> Targets: agents. Name the host, download one file, run it there.
+// Settings -> Agents. Name the host, download one file, run it there.
 import { useState } from "react";
 import { useAgents, useDeleteAgent, useNewAgent } from "../api/hooks";
 import { errorText } from "../api/client";
@@ -16,7 +16,7 @@ export function AgentsPanel() {
   const toast = useToast();
   const [name, setName] = useState("");
   const [os, setOs] = useState<AgentOs>("unraid");
-  const [file, setFile] = useState<{ file: string; script: string } | null>(null);
+  const [file, setFile] = useState<{ file: string; script: string; os: AgentOs } | null>(null);
   const [drop, setDrop] = useState<string | null>(null);
   const [renew, setRenew] = useState<string | null>(null);
   const fail = (e: unknown) => toast.push(errorText(e), "bad");
@@ -33,7 +33,7 @@ export function AgentsPanel() {
   const make = (n: string, o: AgentOs) =>
     add.mutate({ name: n, os: o }, {
       onSuccess: (f) => {
-        setFile(f);
+        setFile({ ...f, os: o });
         setName("");
         save(f);
       },
@@ -41,15 +41,20 @@ export function AgentsPanel() {
     });
   const known = q.data?.agents ?? [];
   const start = (n: string, o: AgentOs) => (known.some((a) => a.name === n) ? setRenew(n) : make(n, o));
-  const win = !!file?.file.endsWith(".ps1");
-  const cmd = win ? `powershell -ExecutionPolicy Bypass -File .\\${file?.file ?? ""}` : `bash ${file?.file ?? ""}`;
+  const win = file?.os === "windows";
+  const cmd = win
+    ? `powershell -ExecutionPolicy Bypass -File .\\${file?.file ?? ""}`
+    : file?.os === "linux"
+      ? `sudo sh ${file?.file ?? ""}`
+      : `bash ${file?.file ?? ""}`;
+  const OS_LABEL: Record<AgentOs, string> = { unraid: "Unraid", windows: "Windows", linux: "Linux" };
 
   return (
     <section className="card settings-panel">
       <div className="card-h">
         <div className="grow">
           <h2>{t("Agenten")}</h2>
-          <div className="sub">{t("Fir en Unraid ouni SSH oder e Windows-Computer: den Agent rifft selwer hei un, verschlësselt an och iwwer Internet.")}</div>
+          <div className="sub">{t("Fir en Unraid ouni SSH, e Windows-Computer oder e Linux-Server: den Agent rifft selwer hei un, verschlësselt an och iwwer Internet.")}</div>
         </div>
       </div>
       <div className="card-b stack" style={{ gap: 14 }}>
@@ -63,7 +68,7 @@ export function AgentsPanel() {
             {known.map((a) => (
               <div key={a.name} className="token-box">
                 <div className="grow">
-                  <strong>{a.name}</strong> <span className="mute">{a.os === "windows" ? "Windows" : "Unraid"}</span>{" "}
+                  <strong>{a.name}</strong> <span className="mute">{OS_LABEL[a.os] ?? a.os}</span>{" "}
                   <Badge tone={a.online ? "ok" : a.last_seen ? "bad" : "outline"}>{a.online ? t("verbonnen") : a.last_seen ? t("net verbonnen") : t("nach net installéiert")}</Badge>
                   <div className="mute">{a.last_seen ? t("Verbonnen zënter oder fir d'lescht: {at}", { at: dateTime(a.last_seen) }) : t("Ugeluecht: {at}", { at: dateTime(a.created) })}</div>
                 </div>
@@ -88,11 +93,12 @@ export function AgentsPanel() {
                 options={[
                   { value: "unraid", label: "Unraid" },
                   { value: "windows", label: "Windows" },
+                  { value: "linux", label: "Linux" },
                 ]}
               />
               <Input
-                aria-label={os === "windows" ? t("Numm vum Computer") : t("Numm vum Unraid")}
-                placeholder={os === "windows" ? t("Numm vum Computer, wéi en an der Lëscht stoe soll") : t("Numm vum Unraid, wéi bei den Ziler")}
+                aria-label={os === "unraid" ? t("Numm vum Unraid") : t("Numm vum Computer")}
+                placeholder={os === "unraid" ? t("Numm vum Unraid, wéi bei den Ziler") : t("Numm vum Computer, wéi en an der Lëscht stoe soll")}
                 maxLength={40}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -133,7 +139,9 @@ export function AgentsPanel() {
         <p className="mute">
           {win
             ? t("Den Agent leeft als geplangten Task mat SYSTEM-Rechter, soss kann en d'Windows-Updates net installéieren.")
-            : t("Den Agent leeft als Container mat Root-Rechter um Server, soss kann en näischt aktualiséieren.")}
+            : file?.os === "linux"
+              ? t("Den Agent leeft als Service mat Root-Rechter (systemd oder OpenRC). Fehlt Python 3, installéiert d'Datei et.")
+              : t("Den Agent leeft als Container mat Root-Rechter um Server, soss kann en näischt aktualiséieren.")}
         </p>
       </Modal>
       <Confirm

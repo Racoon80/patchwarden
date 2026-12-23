@@ -122,9 +122,6 @@ def _own(a, kind):
     if kind == "docker":
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name) or a.get("target") != f"docker:{ME['name']}:{name}":
             raise ValueError("bad container")
-        if name == "patchwarden-agent":
-            import night
-            raise night.Refused("den Agent aktualiséiert een, andeems een en nei installéiert")
     elif a.get("target") != f"unraid:{ME['name']}" or not re.fullmatch(r"[0-9][0-9A-Za-z.-]{0,30}", str(a.get("offer"))):
         raise ValueError("bad target")
     return {"num": 0, **a}
@@ -144,7 +141,10 @@ def v_sbom(a):
 
 def v_preflight(a):
     import night
-    night.preflight(_own(a, "docker"))
+    item = _own(a, "docker")
+    if item["name"] == SELF:
+        return self_info()   # renewed by the swap below, not from a template or compose file
+    night.preflight(item)
 
 
 def v_update(a):
@@ -152,7 +152,10 @@ def v_update(a):
     if a.get("kind") == "unraid":
         return unraid(_own(a, "unraid"))
     night._AIO.clear()
-    res = night.run_item(_own(a, "docker"))
+    item = _own(a, "docker")
+    if item["name"] == SELF:
+        return renew_self(False)
+    res = night.run_item(item)
     try:
         night.cleanup_rollback_tags("local", int(_conf.get("rollback_keep_days", 7)))
     except Exception as e:
@@ -165,7 +168,10 @@ def v_dry(a):
     import osnight
     if a.get("kind") == "unraid":
         return osnight.run(_own(a, "unraid"), True, {})
-    return night.run_item(_own(a, "docker"), True)
+    item = _own(a, "docker")
+    if item["name"] == SELF:
+        return renew_self(True)
+    return night.run_item(item, True)
 
 
 def v_disk(a):
@@ -206,6 +212,110 @@ def finish_reboot():
     os.remove(os.path.join(pw.DATA, "reboot.json"))
     deliver(p["job"], res)
     _current["id"] = None
+
+
+# ---------------------------------------------------------------- renewing this container
+
+SELF = "patchwarden-agent"
+SWAP = "patchwarden-agent-swap"
+_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./:-]{0,250}")
+_PATH = re.compile(r"/[A-Za-z0-9_./-]{1,250}")
+
+# Runs on the host, in a container of its own (this one is stopped by it). The old container is only renamed and stopped:
+# if the new one does not stay up, it gets its name back and starts again. Same options as the installer.
+SWAP_SCRIPT = r"""set -u
+sleep 5
+docker rm -f %(old)s >/dev/null 2>&1
+docker rename %(self)s %(old)s || exit 1
+docker stop -t 30 %(old)s >/dev/null
+if docker run -d --name %(self)s --restart unless-stopped --privileged --pid=host --no-healthcheck \
+    --log-opt max-size=5m --log-opt max-file=2 -e TZ=%(tz)s \
+    -v /var/run/docker.sock:/var/run/docker.sock -v %(data)s:/data %(ref)s agent >/dev/null; then
+  sleep 90
+  if [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' %(self)s 2>/dev/null)" = "true 0" ]; then
+    docker rm %(old)s >/dev/null
+    exit 0
+  fi
+  docker rm -f %(self)s >/dev/null 2>&1
+fi
+docker rename %(old)s %(self)s
+docker start %(self)s >/dev/null
+"""
+
+
+def self_info():
+    info = json.loads(host_run("local", f"docker inspect {SELF}", 60, check=True))[0]
+    ref = info["Config"]["Image"]
+    data = next((m.get("Source") for m in info.get("Mounts") or [] if m.get("Destination") == "/data"), None)
+    if not _REF.fullmatch(ref) or not data or not _PATH.fullmatch(data) or ".." in data:
+        import night
+        raise night.Refused("den Agent aktualiséiert een, andeems een en nei installéiert")
+    tz = next((e[3:] for e in info["Config"].get("Env") or [] if e.startswith("TZ=")), "")
+    return {"ref": ref, "data": data, "tz": tz if re.fullmatch(r"[A-Za-z0-9_/+-]{0,60}", tz) else "", "image": info["Image"]}
+
+
+def renew_self(dry):
+    """Pull the new image and let a helper container swap this one. The answer comes from the new agent
+    (finish_self), or from this one again if the helper had to put it back."""
+    import shlex
+    me = self_info()
+    res = {"num": 0, "name": SELF, "mode": "agent", "image": me["ref"], "old_image": me["image"]}
+    if dry:
+        return {**res, "result": "dry-run"}
+    q = shlex.quote
+    say("Update")
+    host_run("local", f"docker pull -q {q(me['ref'])}", 1800, check=True)
+    new = host_run("local", f"docker image inspect -f '{{{{.Id}}}}' {q(me['ref'])}", 60, check=True).strip()
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", new):
+        raise RuntimeError("neit Image net fonnt")
+    if new == me["image"]:
+        return {**res, "result": "unchanged", "why": "leeft schonn op där neier Versioun"}
+    keep = f"pw-rollback/{SELF}:{time.strftime('%Y%m%d')}"
+    host_run("local", f"docker tag {me['image']} {q(keep)}", 60, check=True)
+    res.update(new_image=new, rollback_tag=keep)
+    pw.jsave("selfupdate.json", {"job": _current["id"], "res": res, "old": me["image"], "new": new, "at": time.time()})
+    script = SWAP_SCRIPT % {"self": SELF, "old": SELF + "-old", "tz": q(me["tz"]), "data": q(me["data"]), "ref": q(me["ref"])}
+    say("Agent gëtt nei gestart")
+    host_run("local", f"docker rm -f {SWAP} >/dev/null 2>&1; docker run -d --rm --name {SWAP} --privileged --pid=host "
+             f"--entrypoint nsenter {new} -t 1 -m -u -i -n -- env -i PATH={HOST_PATH} sh -c {q(script)} >/dev/null",
+             120, check=True)
+    time.sleep(900)   # the helper stops this container long before
+    try:
+        os.remove(os.path.join(pw.DATA, "selfupdate.json"))
+    except OSError:
+        pass
+    return {**res, "result": "unchanged", "why": "Agent gouf net nei gestart, al Versioun leeft weider"}
+
+
+def finish_self():
+    """After the swap: tell the server how it went. Runs in the new container, or in the old one put back."""
+    p = pw.jload("selfupdate.json", None)
+    if not p:
+        return
+    if time.time() - p.get("at", 0) > 3 * 3600:   # nobody waits for it any more
+        os.remove(os.path.join(pw.DATA, "selfupdate.json"))
+        return
+    try:
+        mine = self_info()["image"]
+    except Exception as e:
+        mine = None
+        pw.log("agent: renewal check", e)
+    if mine == p["new"]:
+        for _ in range(60):   # the helper still watches the new container for 90 s
+            if host_run("local", f"docker inspect -f ok {SELF}-old 2>/dev/null || true", 30).strip() != "ok":
+                break
+            time.sleep(5)
+        res = {**p["res"], "result": "done", "why": "neien Agent leeft"}
+    elif mine == p["old"]:
+        res = {**p["res"], "result": "rolledback", "why": "neien Agent ass net stabil gelaf, alen leeft erëm"}
+    else:
+        res = {**p["res"], "result": "broken", "error": "Agent-Container onbekannt no dem Update"}
+    try:
+        os.remove(os.path.join(pw.DATA, "selfupdate.json"))
+    except OSError:
+        pass
+    pw.log("agent: renewal", res["result"])
+    deliver(p["job"], {"ok": True, "result": res})
 
 
 # ---------------------------------------------------------------- talking to the server
@@ -302,6 +412,7 @@ def main():
     setup()
     pw.log("agent", ME["name"], "->", ME["server"])
     threading.Thread(target=finish_reboot, daemon=True).start()
+    threading.Thread(target=finish_self, daemon=True).start()
     wait = 5
     while True:
         try:

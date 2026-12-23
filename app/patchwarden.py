@@ -320,15 +320,79 @@ def parse_upgradable(text, apk=False):
     return ups
 
 
+# rpm based systems (only through the Linux agent so far): the files trivy reads, and the lists of dnf and zypper
+RPMDB_PATHS = ("usr/lib/sysimage/rpm/rpmdb.sqlite", "var/lib/rpm/rpmdb.sqlite", "usr/lib/sysimage/rpm/Packages.db",
+               "var/lib/rpm/Packages.db", "usr/lib/sysimage/rpm/Packages", "var/lib/rpm/Packages")
+RELEASE_FILES = ("etc/lsb-release", "etc/redhat-release", "etc/centos-release", "etc/fedora-release", "etc/rocky-release",
+                 "etc/almalinux-release", "etc/oracle-release", "etc/alpine-release", "etc/system-release")
+NEVRA = re.compile(r"(?P<name>.+)-(?:\d+:)?[^-:]+-[^-]+\.(?P<arch>x86_64|aarch64|noarch|i686|i586|armv7hl|ppc64le|s390x|src)")
+
+
+def parse_rpm_installed(text):
+    """`rpm -qa` as name.arch -> [epoch:]version-release."""
+    out = {}
+    for line in text.splitlines():
+        p = line.split("\t")
+        if len(p) == 2:
+            out[p[0]] = p[1].strip()
+    return out
+
+
+def parse_dnf(text, sec_text, installed):
+    """`dnf check-update`: "openssl.x86_64  1:3.0.7-27.el9  baseos"; long names wrap onto the next line."""
+    sec = set()
+    for line in sec_text.splitlines():
+        for tok in line.split():
+            m = NEVRA.fullmatch(tok)
+            if m and "sec" in line.lower():
+                sec.add(m.group("name"))
+    ups, carry = [], None
+    for line in text.splitlines():
+        if line.startswith(("Obsoleting", "Security:")):
+            break
+        p = line.split()
+        if carry:
+            p, carry = [carry] + p, None
+        if len(p) == 1 and "." in p[0]:
+            carry = p[0]
+            continue
+        if len(p) < 3 or "." not in p[0] or not re.match(r"(\d+:)?\d", p[1]):
+            continue
+        name = p[0].rsplit(".", 1)[0]
+        ups.append({"pkg": name, "from": installed.get(p[0], "").removeprefix("0:"), "to": p[1].removeprefix("0:"),
+                    "security": name in sec})
+    return ups
+
+
+def parse_zypper(text, installed):
+    """`zypper --xmlout list-updates`: <update kind="package" name=".." edition=".." arch=".." edition-old="..">."""
+    import html
+    ups = []
+    for m in re.finditer(r"<update\s([^>]*)>", text):
+        a = {k: html.unescape(v) for k, v in re.findall(r'([\w-]+)="([^"]*)"', m.group(1))}
+        if a.get("kind", "package") != "package" or not a.get("name") or not a.get("edition"):
+            continue
+        old = a.get("edition-old") or installed.get(f"{a['name']}.{a.get('arch', '')}", "")
+        ups.append({"pkg": a["name"], "from": old.removeprefix("0:"), "to": a["edition"], "security": False})
+    return ups
+
+
 def pkg_target(tid, kind, host, name, out, extra=None):
     s = split_sections(out)
     if "END" not in s:
         raise RuntimeError("output cut off")
     os_ = parse_os(s.get("OS", ""))
     apk = bool(s.get("APK", "").strip())
+    fmt = s.get("FMT", "").strip()
+    if fmt in ("dnf", "yum"):
+        ups = parse_dnf(s.get("UPG", ""), s.get("SEC", ""), parse_rpm_installed(s.get("RPMQA", "")))
+    elif fmt == "zypper":
+        ups = parse_zypper(s.get("UPG", ""), parse_rpm_installed(s.get("RPMQA", "")))
+    else:
+        ups = parse_upgradable(s.get("UPG", ""), apk=apk)
     t = {"id": tid, "kind": kind, "host": host, "name": name,
          "os": os_.get("PRETTY_NAME", "?"), "os_id": os_.get("ID", ""),
-         "upgradable": parse_upgradable(s.get("UPG", ""), apk=apk),
+         "upgradable": ups,
          "reboot_required": s.get("REBOOT", "").strip() == "yes", "kernel": s.get("KERNEL", "").strip(),
          "kernel_new": s.get("KNEW", "").strip(),
          "_osrelease": s.get("OS", ""), "_debv": s.get("DEBV", "").strip(), "_dpkg": s.get("DPKG", ""), "_apk": s.get("APK", "")}
@@ -619,6 +683,12 @@ def collect():
             targets.append(agents.collect_windows(w["name"]))
         except Exception as e:
             skipped.append({"id": f"windows:{w['name']}", "name": w["name"], "why": str(e)[:200]})
+    for x in c.get("linux") or []:
+        try:
+            import agents
+            targets.append(agents.collect_linux(x["name"]))
+        except Exception as e:
+            skipped.append({"id": f"linux:{x['name']}", "name": x["name"], "why": str(e)[:200]})
     check_image_updates(targets)
     return targets, skipped
 
@@ -671,6 +741,15 @@ def write_rootfs(t):
         os.remove(debv)
     open(os.path.join(root, "var/lib/dpkg/status"), "w").write(t["_dpkg"])
     open(os.path.join(root, "lib/apk/db/installed"), "w").write(t["_apk"])
+    files, db = t.get("_files") or {}, t.get("_rpmdb")   # from the Linux agent only; paths are checked there
+    for rel in RELEASE_FILES + RPMDB_PATHS:
+        p = os.path.join(root, rel)
+        if rel in files or (db and db[0] == rel):
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(files[rel].encode() if rel in files else db[1])
+        elif os.path.exists(p):
+            os.remove(p)
     return root
 
 
@@ -722,7 +801,8 @@ def load_kev():
     return kev
 
 
-REBOOT_PKGS = re.compile(r"^(linux-image|pve-kernel|proxmox-kernel|linux-modules|systemd$|libc6$|libssl3|dbus$)")
+REBOOT_PKGS = re.compile(r"^(linux-image|pve-kernel|proxmox-kernel|linux-modules|systemd$|libc6$|libssl3|dbus$|"
+                         r"kernel(-core|-default)?$|glibc$|linux-(lts|virt)$)")
 
 
 def level(fixable, kev):
@@ -746,7 +826,7 @@ def dedupe(vulns):
     return out
 
 
-RESTARTABLE = ("pve-node", "vps", "lxc", "unraid", "windows")   # a restart on its own is offered for these (stage "install", then "reboot")
+RESTARTABLE = ("pve-node", "vps", "lxc", "unraid", "windows", "linux")   # a restart on its own is offered for these (stage "install", then "reboot")
 
 
 def slot(i):
@@ -779,7 +859,7 @@ def make_items(targets, kev):
         elif t.get("upgradable"):
             ups = t["upgradable"]
             sec = sum(1 for u in ups if u["security"])
-            reboot = t["kind"] in ("pve-node", "vps", "vm") and any(REBOOT_PKGS.match(u["pkg"]) for u in ups)
+            reboot = t["kind"] in ("pve-node", "vps", "vm", "linux") and any(REBOOT_PKGS.match(u["pkg"]) for u in ups)
             item = {"action": "pkg-upgrade", "what": f"{len(ups)} Paketer" + (f" ({sec} Sécherheet)" if sec else ""),
                     "offer": ",".join(sorted(f"{u['pkg']}={u['to']}" for u in ups)), "reboot": reboot,
                     "packages": ups}
@@ -1023,6 +1103,10 @@ def refresh(ids):
         if f"windows:{w['name']}" in ids:
             import agents
             fresh += tried(lambda: [agents.collect_windows(w["name"])])
+    for x in c.get("linux") or []:
+        if f"linux:{x['name']}" in ids:
+            import agents
+            fresh += tried(lambda: [agents.collect_linux(x["name"])])
     if not fresh:
         return 0
     check_image_updates(fresh)

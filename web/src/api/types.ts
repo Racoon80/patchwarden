@@ -37,7 +37,7 @@ export interface TotpStart {
 }
 
 // ---------------------------------------------------------------- shared enums
-export type TargetKind = "docker" | "lxc" | "pve-node" | "vps" | "unraid" | "windows";
+export type TargetKind = "docker" | "lxc" | "pve-node" | "vps" | "unraid" | "windows" | "linux";
 export type ItemStatus = "open" | "queued" | "rejected" | "snoozed" | "done" | "failed" | "gone" | "rebooting";
 export type ItemAction = "docker-pull" | "pkg-upgrade" | "unraid-os" | "reboot";
 export type Level = 1 | 2 | 3 | 4;
@@ -248,7 +248,7 @@ export interface CveRow {
   count: number;
 }
 
-export type AgentOs = "unraid" | "windows";
+export type AgentOs = "unraid" | "windows" | "linux";
 /** Agents: hosts that call Patchwarden themselves (GET /api/settings/agents). server = null: no outside address set. */
 export interface AgentList {
   server: string | null;

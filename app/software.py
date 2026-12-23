@@ -85,7 +85,10 @@ def key_of(t):
     if t["kind"] == "docker":
         import agents   # what an agent says about an image counts for its own host only
         return f"agent:{t['host']}:{t['image_id']}" if agents.is_agent(t["host"]) else t["image_id"]
-    h = hashlib.sha1("\0".join(t[k] for k in ("_osrelease", "_debv", "_dpkg", "_apk")).encode()).hexdigest()[:16]
+    h = hashlib.sha1("\0".join(t[k] for k in ("_osrelease", "_debv", "_dpkg", "_apk")).encode())
+    if t.get("_rpmdb") or t.get("_files"):   # Linux agent: the rpm database and release files count too
+        h.update(json.dumps(t.get("_files") or {}, sort_keys=True).encode() + (t["_rpmdb"][1] if t.get("_rpmdb") else b""))
+    h = h.hexdigest()[:16]
     return f"pkg:{t['id']}:{h}"
 
 

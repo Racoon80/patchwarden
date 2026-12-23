@@ -167,7 +167,7 @@ def predownload(budget=3600):
         t0 = time.time()
         items = [i for i in pw.jload("items.json", {"items": {}})["items"].values()
                  if i["status"] in ("open", "queued", "snoozed") and i.get("action") == "pkg-upgrade"
-                 and i["kind"] in (*VERB, "windows")]
+                 and i["kind"] in (*VERB, "windows", "linux")]
         done = {k: v for k, v in pw.jload(DOWNLOADS, {}).items() if k in {i["id"] for i in items}}
         for i in items:
             if time.time() - t0 > budget:
@@ -175,7 +175,7 @@ def predownload(budget=3600):
             if (done.get(i["id"]) or {}).get("ok"):
                 continue
             try:
-                if i["kind"] == "windows":
+                if i["kind"] in ("windows", "linux"):
                     import agents
                     agents.download(i)
                     done[i["id"]] = {"at": pw.now(), "ok": True, "why": None}
